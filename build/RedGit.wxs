@@ -26,12 +26,12 @@
             <File Id="License" Source="$(var.Payload)\LICENSE" />
             <Shortcut Id="RedGitRustStart" Directory="ProgramMenuFolder" Name="RedGit"
                       Target="[#RedGitExe]" WorkingDirectory="INSTALLFOLDER"
-                      Icon="RedGitRust.ico" Description="Git desktop client. Requires Git for Windows.">
+                      Description="Git desktop client. Requires Git for Windows.">
               <ShortcutProperty Key="System.Keywords" Value="git;redgit;github;git client" />
             </Shortcut>
             <Shortcut Id="RedGitGitStart" Directory="ProgramMenuFolder" Name="Git - RedGit"
                       Target="[#RedGitExe]" WorkingDirectory="INSTALLFOLDER"
-                      Icon="RedGitRust.ico" Description="RedGit desktop Git client" />
+                      Description="RedGit desktop Git client" />
             <RemoveFolder Id="RemoveRustFolder" Directory="INSTALLFOLDER" On="uninstall" />
             <RemoveFolder Id="RemoveEmptyPrograms" Directory="UserPrograms" On="uninstall" />
           </Component>
