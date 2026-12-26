@@ -78,7 +78,14 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.4 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.5 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Hiển thị badge phiên bản (`v0.2.5`) ngay cạnh tiêu đề **RedGit** trên thanh tiêu đề để dễ nhận biết bản đang chạy.
+          - Thiết kế lại toàn bộ nút đóng (`×`) của hộp thoại Git và các cửa sổ popup (Pull/Push/Clone/Preferences/Check for Updates...) thành nút bo góc 28×28 vẽ vector sắc nét, có viền nhẹ, hiệu ứng hover/press mượt và con trỏ bàn tay.
+          - Nâng cấp hiệu ứng hover, viền focus và con trỏ bàn tay cho nút chính/Cancel và các nút chọn chế độ (Rebase / Merge / Fast-forward only), đồng bộ bo góc hộp thoại `11px`.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.4 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Chuyển renderer Windows sang **DirectX 12 (`wgpu`)** đồng bộ DWM (`LowPower` iGPU, `AutoVsync`, đồng bộ màu nền `clear_color`) giúp hết hẳn tình trạng chớp nháy khi rê chuột, hover nút hoặc kéo thả cửa sổ trên Windows 11.
           - Sửa triệt để cơ chế cập nhật trực tiếp trong app (**Help → Check for Updates**): dùng đúng đường dẫn `\` cho `msiexec`, tự chờ tiến trình cũ đóng hẳn trước khi nâng cấp đè (`/qb! /norestart`), tự dọn file MSI tạm và tự mở lại RedGit sau khi cài xong.

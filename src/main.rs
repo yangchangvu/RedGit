@@ -9,7 +9,7 @@ fn main() -> eframe::Result {
         std::process::exit(code)
     }
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("RedGit")
+        .with_title(concat!("RedGit v", env!("CARGO_PKG_VERSION")))
         .with_inner_size([1280., 720.])
         .with_min_inner_size([900., 540.])
         .with_decorations(false)

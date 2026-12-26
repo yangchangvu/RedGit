@@ -52,14 +52,23 @@ fn segment(ui: &mut Ui, choice: &mut usize, items: &[&str]) -> bool {
             ((ui.available_width() - 5. * (items.len() as f32 - 1.)) / items.len() as f32).floor();
         for (i, s) in items.iter().enumerate() {
             let active = i == *choice;
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(width, 30.), egui::Sense::click());
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, *s)
+            });
+            let hot = response.hovered() || response.has_focus();
             let v = ui.visuals();
-            let color = if active {
+            let color = if active || hot {
                 v.hyperlink_color
             } else {
                 v.text_color()
             };
             let stroke = if active {
-                color
+                v.hyperlink_color
+            } else if hot {
+                v.hyperlink_color.gamma_multiply(0.65)
             } else {
                 v.widgets.inactive.bg_stroke.color
             };
@@ -69,15 +78,26 @@ fn segment(ui: &mut Ui, choice: &mut usize, items: &[&str]) -> bool {
                 } else {
                     Color32::from_rgb(227, 239, 254)
                 }
+            } else if hot {
+                v.widgets.hovered.weak_bg_fill
             } else {
                 v.extreme_bg_color
             };
-            let button = Button::new(RichText::new(*s).size(12.5).color(color))
-                .fill(bg)
-                .min_size(vec2(width, 30.))
-                .corner_radius(5)
-                .stroke(Stroke::new(1_f32, stroke));
-            if ui.add(button).clicked() {
+            ui.painter().rect(
+                rect,
+                6,
+                bg,
+                Stroke::new(if active { 1.25 } else { 1.0 }, stroke),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                *s,
+                egui::FontId::proportional(12.5),
+                color,
+            );
+            if response.clicked() {
                 *choice = i;
                 changed = true
             }

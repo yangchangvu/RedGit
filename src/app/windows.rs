@@ -2,6 +2,62 @@ use super::Popup;
 use super::*;
 use std::collections::HashMap;
 
+fn overlay_close_button(ui: &mut Ui) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(28., 28.), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Close"));
+    let dark = ui.visuals().dark_mode;
+    let hot = response.hovered() || response.has_focus();
+    let pressed = response.is_pointer_button_down_on();
+    let amt = ui.ctx().animate_bool(response.id.with("hover"), hot);
+    let paint = ui.painter();
+    let (danger_bg, danger_border, danger_fg) = if dark {
+        (
+            Color32::from_rgba_unmultiplied(235, 87, 94, if pressed { 66 } else { 42 }),
+            Color32::from_rgba_unmultiplied(255, 128, 134, 110),
+            Color32::from_rgb(255, 148, 152),
+        )
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(200, 48, 56, if pressed { 44 } else { 26 }),
+            Color32::from_rgba_unmultiplied(200, 48, 56, 85),
+            Color32::from_rgb(196, 43, 28),
+        )
+    };
+    let idle_fill = if dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+    } else {
+        Color32::from_rgba_unmultiplied(25, 40, 61, 10)
+    };
+    let idle_stroke = ui.visuals().widgets.inactive.bg_stroke.color.gamma_multiply(0.55);
+    let fill = if amt > 0. {
+        idle_fill.lerp_to_gamma(danger_bg, amt)
+    } else {
+        idle_fill
+    };
+    let border = if response.has_focus() {
+        ui.visuals().hyperlink_color
+    } else if amt > 0. {
+        idle_stroke.lerp_to_gamma(danger_border, amt)
+    } else {
+        idle_stroke
+    };
+    paint.rect(
+        rect,
+        6,
+        fill,
+        Stroke::new(if response.has_focus() { 1.5 } else { 1.0 }, border),
+        StrokeKind::Inside,
+    );
+    let fg = ui.visuals().weak_text_color().lerp_to_gamma(danger_fg, amt);
+    let c = rect.center();
+    let r = 4.25;
+    let stroke = Stroke::new(1.6, fg);
+    paint.line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
+    paint.line_segment([c + vec2(r, -r), c + vec2(-r, r)], stroke);
+    response.on_hover_text("Close  ·  Esc").clicked()
+}
+
 fn overlay(
     ctx: &Context,
     title: &'static str,
@@ -9,7 +65,7 @@ fn overlay(
     content: impl FnOnce(&mut Ui) -> bool,
 ) -> bool {
     let modal = Modal::new(Id::new(("redgit_overlay", title)))
-        .frame(Frame::popup(&ctx.style()).corner_radius(8).inner_margin(17))
+        .frame(Frame::popup(&ctx.style()).corner_radius(11).inner_margin(17))
         .backdrop_color(Color32::from_black_alpha(76))
         .show(ctx, |ui| {
             ui.set_width(width.min((ctx.content_rect().width() - 55.).max(240.)));
@@ -19,10 +75,7 @@ fn overlay(
             ui.horizontal(|ui| {
                 ui.heading(title);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = ui
-                        .small_button("×")
-                        .on_hover_text("Close  ·  Esc")
-                        .clicked();
+                    close = overlay_close_button(ui);
                 });
             });
             ui.separator();
@@ -36,12 +89,24 @@ fn available(ui: &Ui) -> f32 {
 }
 
 fn primary(ui: &mut Ui, title: &str, fill: Color32) -> bool {
-    ui.add(
-        Button::new(RichText::new(title).color(Color32::WHITE))
-            .fill(fill)
-            .min_size(vec2(78., 26.)),
-    )
-    .clicked()
+    let resp = ui
+        .add(
+            Button::new(RichText::new(title).strong().color(Color32::WHITE))
+                .fill(fill)
+                .stroke(Stroke::NONE)
+                .corner_radius(6)
+                .min_size(vec2(82., 28.)),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if resp.hovered() || resp.has_focus() {
+        ui.painter().rect_stroke(
+            resp.rect.expand(1.5),
+            7,
+            Stroke::new(1.5, fill.gamma_multiply(0.75)),
+            StrokeKind::Outside,
+        );
+    }
+    resp.clicked()
 }
 
 fn done(ui: &mut Ui) -> bool {

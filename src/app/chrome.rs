@@ -187,13 +187,37 @@ impl App {
             ui.ctx()
                 .send_viewport_cmd(ViewportCommand::Maximized(!maximized))
         }
-        text(
-            ui,
-            pos2(r.center().x, y + 16.),
-            Align2::CENTER_CENTER,
-            "RedGit",
-            13.,
+        let title_galley = ui.painter().layout_no_wrap(
+            "RedGit".into(),
+            FontId::proportional(13.),
             p.text,
+        );
+        let ver_text = concat!("v", env!("CARGO_PKG_VERSION"));
+        let ver_galley = ui.painter().layout_no_wrap(
+            ver_text.into(),
+            FontId::proportional(11.),
+            p.muted,
+        );
+        let pill_w = ver_galley.size().x + 10.;
+        let pill_h = 17.;
+        let gap = 6.;
+        let total_w = title_galley.size().x + gap + pill_w;
+        let start_x = r.center().x - total_w * 0.5;
+        let cy = y + 16.;
+        ui.painter().galley(
+            pos2(start_x, cy - title_galley.size().y * 0.5),
+            title_galley,
+            p.text,
+        );
+        let pill = Rect::from_min_size(
+            pos2(start_x + total_w - pill_w, cy - pill_h * 0.5),
+            vec2(pill_w, pill_h),
+        );
+        ui.painter().rect_filled(pill, 4, p.hover);
+        ui.painter().galley(
+            pill.center() - ver_galley.size() * 0.5,
+            ver_galley,
+            p.muted,
         );
         let space = box_at(end - 343., y + 4., 100., 24.);
         if hit(ui, space, "workspace", p, false).clicked() {
