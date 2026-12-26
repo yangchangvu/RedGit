@@ -12,7 +12,8 @@ fn main() -> eframe::Result {
         .with_title("RedGit")
         .with_inner_size([1280., 720.])
         .with_min_inner_size([900., 540.])
-        .with_decorations(false);
+        .with_decorations(false)
+        .with_transparent(false);
     if let Ok(pic) = image::load_from_memory(include_bytes!("../assets/RedGit.ico")) {
         let rgba = pic.into_rgba8();
         let (width, height) = rgba.dimensions();
@@ -22,8 +23,23 @@ fn main() -> eframe::Result {
             height,
         });
     }
+    let mut wgpu_setup = eframe::egui_wgpu::WgpuSetupCreateNew::default();
+    wgpu_setup.power_preference = eframe::wgpu::PowerPreference::LowPower;
+    #[cfg(target_os = "windows")]
+    {
+        wgpu_setup.instance_descriptor.backends =
+            eframe::wgpu::Backends::DX12 | eframe::wgpu::Backends::VULKAN;
+    }
+    let wgpu_options = eframe::egui_wgpu::WgpuConfiguration {
+        present_mode: eframe::wgpu::PresentMode::AutoVsync,
+        desired_maximum_frame_latency: Some(1),
+        wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(wgpu_setup),
+        ..Default::default()
+    };
     let options = eframe::NativeOptions {
         viewport,
+        renderer: eframe::Renderer::Wgpu,
+        wgpu_options,
         vsync: true,
         multisampling: 0,
         persist_window: false,

@@ -146,6 +146,52 @@ fn update_paths(local_app_data: &Path, version: &str, stamp: u128) -> (PathBuf, 
     (base, file)
 }
 
+fn ps_quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "''"))
+}
+
+fn updater_script(pid: u32, msi: &Path, app: &Path, self_script: &Path) -> String {
+    format!(
+        concat!(
+            "$ErrorActionPreference = 'SilentlyContinue'\r\n",
+            "try {{ Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue }} catch {{}}\r\n",
+            "Start-Sleep -Milliseconds 350\r\n",
+            "$msi = {msi}\r\n",
+            "$app = {app}\r\n",
+            "$p = Start-Process -FilePath \"$env:SystemRoot\\System32\\msiexec.exe\" ",
+            "-ArgumentList \"/i `\"$msi`\" /qb! /norestart\" -Wait -PassThru\r\n",
+            "if ($p -and ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010)) {{\r\n",
+            "    if (Test-Path -LiteralPath $app) {{ Start-Process -FilePath $app }}\r\n",
+            "    Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue\r\n",
+            "}}\r\n",
+            "Remove-Item -LiteralPath {self_script} -Force -ErrorAction SilentlyContinue\r\n",
+        ),
+        pid = pid,
+        msi = ps_quote(msi),
+        app = ps_quote(app),
+        self_script = ps_quote(self_script),
+    )
+}
+
+fn cleanup_stale_updates(base: &Path, keep: &Path) {
+    let Ok(entries) = fs::read_dir(base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == keep {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase());
+        if matches!(ext.as_deref(), Some("msi" | "ps1")) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 fn install(offer: &Offer) -> Result<(), String> {
     if offer.asset.name != MSI || !installed() {
         return Err("Use the portable package for this installation.".into());
@@ -172,14 +218,35 @@ fn install(offer: &Offer) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     drop(out);
     verify(&offer.asset, &fs::read(&file).map_err(|e| e.to_string())?)?;
-    // Windows Installer runs visibly and requires user confirmation.
-    Command::new(system("msiexec.exe")?)
-        .arg("/i")
-        .arg(&file)
-        .arg("/norestart")
-        .current_dir(base)
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    cleanup_stale_updates(&base, &file);
+    let app_exe = local_app_data
+        .join("Programs")
+        .join("RedGit Rust")
+        .join("RedGit.exe");
+    let script_path = base.join(format!("apply-{}-{stamp}.ps1", offer.version));
+    let script = updater_script(std::process::id(), &file, &app_exe, &script_path);
+    fs::write(&script_path, script.as_bytes()).map_err(|e| e.to_string())?;
+    let powershell = system("WindowsPowerShell\\v1.0\\powershell.exe")?;
+    let mut cmd = Command::new(powershell);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | DETACHED_PROCESS so the helper outlives RedGit cleanly.
+        cmd.creation_flags(0x08000000 | 0x00000008);
+    }
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+    ])
+    .arg(&script_path)
+    .current_dir(&base)
+    .spawn()
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 fn installed() -> bool {
@@ -271,7 +338,7 @@ impl Updater {
             Self::Available(offer) => {
                 ui.label(format!("Version {} is available.", offer.version));
                 if offer.asset.name == MSI {
-                    ui.label("RedGit verifies the MSI, then closes and opens Windows Installer. Reopen RedGit from Start when setup finishes.");
+                    ui.label("RedGit verifies the MSI, closes cleanly, upgrades in place, and reopens automatically.");
                     if busy {
                         ui.label("Wait for running Git operations to finish.");
                     }
@@ -361,5 +428,16 @@ mod tests {
             file.file_name().and_then(|n| n.to_str()),
             Some("RedGit-0.2.4-42.msi")
         );
+    }
+    #[test]
+    fn updater_script_waits_upgrades_and_relaunches() {
+        let msi = Path::new(r"C:\Users\O'Test\AppData\Local\RedGit Rust\Updates\RedGit-0.2.4-1.msi");
+        let app = Path::new(r"C:\Users\O'Test\AppData\Local\Programs\RedGit Rust\RedGit.exe");
+        let helper = Path::new(r"C:\Users\O'Test\AppData\Local\RedGit Rust\Updates\apply.ps1");
+        let script = updater_script(1234, msi, app, helper);
+        assert!(script.contains("Wait-Process -Id 1234"));
+        assert!(script.contains("/qb! /norestart"));
+        assert!(script.contains("O''Test"));
+        assert!(script.contains("Start-Process -FilePath $app"));
     }
 }

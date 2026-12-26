@@ -78,7 +78,13 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.3 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.4 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Chuyển renderer Windows sang **DirectX 12 (`wgpu`)** đồng bộ DWM (`LowPower` iGPU, `AutoVsync`, đồng bộ màu nền `clear_color`) giúp hết hẳn tình trạng chớp nháy khi rê chuột, hover nút hoặc kéo thả cửa sổ trên Windows 11.
+          - Sửa triệt để cơ chế cập nhật trực tiếp trong app (**Help → Check for Updates**): dùng đúng đường dẫn `\` cho `msiexec`, tự chờ tiến trình cũ đóng hẳn trước khi nâng cấp đè (`/qb! /norestart`), tự dọn file MSI tạm và tự mở lại RedGit sau khi cài xong.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.3 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Clone dùng thư mục cha đã chọn, tự gợi ý tên thư mục con và hiển thị đích trước khi chạy. Nếu đích đã có dữ liệu, bạn có thể sửa đường dẫn ngay trong hộp thoại.
           - Sửa viền nút Open repository và làm mềm chuyển động mở, hủy, thu hộp thoại vào thanh tiến trình.
