@@ -78,7 +78,12 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.9 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.10 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Thêm badge đếm số và chấm thông báo trực tiếp trên thanh công cụ giống Fork: **Pull** hiện số commit cần kéo (`behind`), **Push** hiện số commit cần đẩy (`ahead`) hoặc chấm vàng khi nhánh mới chưa publish lên remote, **Fetch** hiện chấm xanh khi remote chưa từng fetch, **Stash** hiện số lượng stash đang lưu kèm tooltip chi tiết.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.9 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Shortcut Start Menu dùng trực tiếp icon nhúng trong `RedGit.exe`, khắc phục lỗi mất icon trắng trên Taskbar sau khi nâng cấp MSI.
           - Chuẩn hóa toàn bộ tài liệu, giấy phép và lịch sử mã nguồn RedGit độc lập viết bằng Rust (DirectX 12 `wgpu`, căn giữa màn hình, Checkout nhanh thông minh khi nhấn đúp commit, tìm kiếm Windows bằng cả `red` và `git`, tự cập nhật đè trong app).

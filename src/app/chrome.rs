@@ -62,6 +62,108 @@ fn appearance(ui: &mut Ui, cfg: &mut Config, cmds: &mut Vec<Cmd>) {
     ui.separator();
     menu_cmd(ui, "Preferences…", cmds, Cmd::Preferences);
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ToolbarBadge {
+    Count(usize),
+    Dot,
+}
+
+fn format_badge(n: usize) -> String {
+    if n > 99 {
+        "99+".into()
+    } else {
+        n.to_string()
+    }
+}
+
+fn toolbar_badge(idx: usize, refs: &Refs) -> Option<(ToolbarBadge, String)> {
+    match idx {
+        // Fetch: show subtle dot if remotes exist but no remote tracking branches are fetched yet
+        1 if !refs.remotes.is_empty() && refs.remote_branches.is_empty() => Some((
+            ToolbarBadge::Dot,
+            "Fetch  ·  Fetch remote branches".into(),
+        )),
+        // Pull: show exact behind commit count
+        2 if refs.behind > 0 => Some((
+            ToolbarBadge::Count(refs.behind),
+            format!(
+                "Pull  ·  {} commit{} behind upstream",
+                refs.behind,
+                if refs.behind == 1 { "" } else { "s" }
+            ),
+        )),
+        // Push: show exact ahead commit count, or dot if local branch isn't published to remote yet
+        3 if refs.ahead > 0 => Some((
+            ToolbarBadge::Count(refs.ahead),
+            format!(
+                "Push  ·  {} commit{} ahead of upstream",
+                refs.ahead,
+                if refs.ahead == 1 { "" } else { "s" }
+            ),
+        )),
+        3 if refs.upstream.is_empty()
+            && !refs.remotes.is_empty()
+            && !refs.branch.is_empty()
+            && refs.branch != "HEAD" =>
+        {
+            Some((
+                ToolbarBadge::Dot,
+                format!("Push  ·  Publish '{}' to remote", refs.branch),
+            ))
+        }
+        // Stash: show saved stash count
+        4 if !refs.stashes.is_empty() => Some((
+            ToolbarBadge::Count(refs.stashes.len()),
+            format!(
+                "Stash  ·  {} saved stash{}",
+                refs.stashes.len(),
+                if refs.stashes.len() == 1 { "" } else { "es" }
+            ),
+        )),
+        _ => None,
+    }
+}
+
+fn paint_toolbar_badge(
+    ui: &Ui,
+    btn: Rect,
+    lift: f32,
+    idx: usize,
+    badge: &ToolbarBadge,
+    p: Palette,
+) {
+    let paint = ui.painter();
+    let cy = btn.top() + 8.5 - lift;
+    match *badge {
+        ToolbarBadge::Count(n) => {
+            let label = format_badge(n);
+            let (fill, ink, border) = match idx {
+                2 => (p.blue, Color32::WHITE, p.soft),
+                3 => (p.green, Color32::WHITE, p.soft),
+                _ => (p.select, p.text, p.soft),
+            };
+            let g = paint.layout_no_wrap(label, bold(9.5), ink);
+            let h = 14.5;
+            let w = (g.size().x + 7.5).max(h);
+            let cx = (btn.center().x + 12.5).min(btn.right() - w * 0.5 - 1.5);
+            let pill = Rect::from_center_size(pos2(cx, cy), vec2(w, h));
+            paint.rect(
+                pill,
+                h * 0.5,
+                fill,
+                Stroke::new(1.3, border),
+                StrokeKind::Outside,
+            );
+            paint.galley(pill.center() - g.size() * 0.5, g, ink);
+        }
+        ToolbarBadge::Dot => {
+            let fill = if idx == 3 { p.gold } else { p.blue };
+            let center = pos2((btn.center().x + 10.5).min(btn.right() - 6.), cy);
+            paint.circle(center, 3.6, fill, Stroke::new(1.3, p.soft));
+        }
+    }
+}
+
 impl App {
     pub(super) fn chrome(&mut self, ui: &mut Ui, r: Rect) {
         let p = self.palette;
@@ -323,10 +425,17 @@ impl App {
             }
             let enabled = t.ready || idx == 0 || idx == 10;
             let resp = hit(ui, btn, ("toolbar", idx), p, false);
+            let badge = if t.ready {
+                toolbar_badge(idx, &t.refs)
+            } else {
+                None
+            };
             let col = if !enabled {
                 p.muted.gamma_multiply(0.4)
             } else if resp.hovered() {
                 p.blue
+            } else if matches!(idx, 2 | 3) && badge.is_some() {
+                p.text
             } else {
                 p.muted
             };
@@ -341,6 +450,9 @@ impl App {
                 16.,
                 col,
             );
+            if let Some((ref kind, _)) = badge {
+                paint_toolbar_badge(ui, btn, lift, idx, kind, p);
+            }
             let mut label_job = egui::text::LayoutJob::simple_singleline(
                 label.into(),
                 FontId::proportional(if narrow { 11.25 } else { 12. }),
@@ -383,6 +495,8 @@ impl App {
             }
             if idx == 10 {
                 resp.on_hover_text(&t.refs.email);
+            } else if let Some((_, tip)) = badge {
+                resp.on_hover_text(tip);
             }
             xx += w;
             if idx == 0 || idx == 9 {
@@ -911,5 +1025,46 @@ impl Tab {
             self.switch(pool, Page::History);
             self.history(pool)
         }
+    }
+}
+
+#[cfg(test)]
+mod toolbar_badge_tests {
+    use super::*;
+
+    #[test]
+    fn toolbar_badges_reflect_git_state() {
+        assert_eq!(format_badge(1), "1");
+        assert_eq!(format_badge(99), "99");
+        assert_eq!(format_badge(120), "99+");
+
+        let mut refs = Refs {
+            branch: "feature/badges".into(),
+            remotes: vec!["origin".into()],
+            ..Default::default()
+        };
+        assert_eq!(toolbar_badge(1, &refs).map(|(b, _)| b), Some(ToolbarBadge::Dot));
+        assert_eq!(toolbar_badge(2, &refs), None);
+        assert_eq!(toolbar_badge(3, &refs).map(|(b, _)| b), Some(ToolbarBadge::Dot));
+        assert_eq!(toolbar_badge(4, &refs), None);
+
+        refs.remote_branches.push("origin/main".into());
+        refs.upstream = "origin/feature/badges".into();
+        refs.behind = 3;
+        refs.ahead = 2;
+        refs.stashes.push("stash@{0}: wip".into());
+        assert_eq!(toolbar_badge(1, &refs), None);
+        assert_eq!(
+            toolbar_badge(2, &refs).map(|(b, _)| b),
+            Some(ToolbarBadge::Count(3))
+        );
+        assert_eq!(
+            toolbar_badge(3, &refs).map(|(b, _)| b),
+            Some(ToolbarBadge::Count(2))
+        );
+        assert_eq!(
+            toolbar_badge(4, &refs).map(|(b, _)| b),
+            Some(ToolbarBadge::Count(1))
+        );
     }
 }
