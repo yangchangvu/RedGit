@@ -140,23 +140,28 @@ fn verify(a: &Asset, bytes: &[u8]) -> Result<(), String> {
         Ok(())
     }
 }
+fn update_paths(local_app_data: &Path, version: &str, stamp: u128) -> (PathBuf, PathBuf) {
+    let base = local_app_data.join("RedGit Rust").join("Updates");
+    let file = base.join(format!("RedGit-{version}-{stamp}.msi"));
+    (base, file)
+}
+
 fn install(offer: &Offer) -> Result<(), String> {
     if offer.asset.name != MSI || !installed() {
         return Err("Use the portable package for this installation.".into());
     }
     let bytes = fetch(&offer.asset.browser_download_url, offer.asset.size)?;
     verify(&offer.asset, &bytes)?;
-    let base = std::env::var_os("LOCALAPPDATA")
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .ok_or("Cannot find LocalAppData.")?
-        .join("RedGit Rust/Updates");
-    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        .ok_or("Cannot find LocalAppData.")?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let file = base.join(format!("RedGit-{}-{stamp}.msi", offer.version));
+    let (base, file) = update_paths(&local_app_data, &offer.version, stamp);
+    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
     let mut out = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -343,5 +348,18 @@ mod tests {
         assert!(verify(&asset, b"msi").is_ok());
         assert!(verify(&asset, b"bad").is_err());
         assert!(verify(&asset, b"msi!").is_err());
+    }
+    #[test]
+    fn msi_update_path_uses_native_separators() {
+        let (base, file) = update_paths(Path::new(r"C:\Users\Test\AppData\Local"), "0.2.4", 42);
+        #[cfg(windows)]
+        {
+            assert!(!base.to_string_lossy().contains('/'));
+            assert!(!file.to_string_lossy().contains('/'));
+        }
+        assert_eq!(
+            file.file_name().and_then(|n| n.to_str()),
+            Some("RedGit-0.2.4-42.msi")
+        );
     }
 }
