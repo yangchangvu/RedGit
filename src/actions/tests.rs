@@ -333,3 +333,144 @@ fn stopping_a_running_commit_stops_its_hook() {
     assert!(!r.dir.join("finished-hook").exists());
     assert_eq!(r.git(&["rev-parse", "HEAD"]), initial);
 }
+
+#[test]
+fn clone_from_picker_preserves_nonempty_parent_and_opens_child() {
+    let src = Scratch::new();
+    fs::write(src.dir.join("README.md"), "from source").unwrap();
+    src.run(Job::stage(vec!["README.md".into()], true));
+    src.run(Job::commit("start".into(), false));
+    let dest = Scratch::new();
+    let parent = dest.dir.join("exts");
+    fs::create_dir(&parent).unwrap();
+    let sentinel = parent.join(".keep");
+    fs::write(&sentinel, "do not modify").unwrap();
+    let mut dialog = Dialog::new(Action::Clone, "", "", &[]);
+    dialog
+        .destination
+        .picked(&mut dialog.target, parent.clone());
+    dialog.name = src.dir.to_str().unwrap().into();
+    let job = dialog.build().unwrap();
+    let expected = parent.join(src.dir.file_name().unwrap());
+    assert_eq!(job.open.as_ref(), Some(&expected));
+    assert_eq!(
+        job.steps[0].args.last().unwrap(),
+        expected.to_str().unwrap()
+    );
+    assert!(clone::Destination::check(&expected).is_ok());
+    assert!(!expected.exists());
+    dest.run(job);
+    assert!(expected.join(".git").is_dir());
+    assert_eq!(
+        fs::read_to_string(expected.join("README.md")).unwrap(),
+        "from source"
+    );
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "do not modify");
+    assert!(!parent.join(".git").exists());
+    let problem = clone::Destination::check(&expected).err().unwrap();
+    assert_eq!(problem.existing, Some(expected));
+    assert!(clone::Destination::check(&sentinel).is_err());
+    assert!(clone::Destination::check(&sentinel.join("bad")).is_err());
+    dialog.destination.exact = true;
+    assert!(clone::Destination::check(&parent).is_err());
+    let empty = parent.join("Trống");
+    fs::create_dir(&empty).unwrap();
+    dialog.destination.picked(&mut dialog.target, empty.clone());
+    assert!(clone::Destination::check(&empty).is_ok());
+    let job = dialog.build().unwrap();
+    assert_eq!(job.open.as_ref(), Some(&empty));
+    dest.run(job);
+    assert!(empty.join(".git").is_dir());
+}
+
+#[test]
+fn clone_collision_stays_in_dialog_and_retry_dispatches_once() {
+    use egui::{CentralPanel, Context, Event, Key, Modifiers, RawInput, Rect};
+    let temp = Scratch::new();
+    let parent = temp.dir.join("exts");
+    let taken = parent.join("repo");
+    fs::create_dir_all(&taken).unwrap();
+    fs::write(taken.join(".keep"), "original").unwrap();
+    let mut d = Dialog::new(Action::Clone, "", "", &[]);
+    d.name = "https://example.org/team/repo.git".into();
+    d.destination.picked(&mut d.target, parent.clone());
+    d.note = "topic".into();
+    d.flags[0] = true;
+    d.flags[1] = true;
+    let ctx = Context::default();
+    let frame = |d: &mut Dialog, enter: bool| {
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900., 540.),
+            )),
+            ..Default::default()
+        };
+        if enter {
+            input.events.push(Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            input.events.push(Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let mut job = None;
+        let _ = ctx.run(input, |ctx| {
+            CentralPanel::default().show(ctx, |_| {});
+            if let Some(next) = d.show(ctx) {
+                assert!(job.is_none());
+                job = Some(next);
+            }
+        });
+        job
+    };
+    let submit = |d: &mut Dialog| {
+        let mut out = frame(d, true);
+        for _ in 0..200 {
+            if d.destination.checking.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            if let Some(j) = frame(d, false) {
+                assert!(out.is_none());
+                out = Some(j);
+            }
+        }
+        assert!(d.destination.checking.is_none());
+        out
+    };
+    frame(&mut d, false);
+    frame(&mut d, false);
+    assert!(submit(&mut d).is_none());
+    assert!(!d.closed && d.error.contains("not empty"), "{}", d.error);
+    assert_eq!(d.target, parent.to_str().unwrap());
+    assert_eq!(d.name, "https://example.org/team/repo.git");
+    d.destination.custom = Some("repo-2".into());
+    frame(&mut d, false);
+    let job = submit(&mut d).unwrap();
+    assert!(d.closed);
+    assert!(frame(&mut d, true).is_none());
+    assert_eq!(job.open, Some(parent.join("repo-2")));
+    assert_eq!(
+        &job.steps[0].args[..7],
+        [
+            "clone",
+            "--progress",
+            "--recurse-submodules",
+            "--depth=1",
+            "--branch",
+            "topic",
+            "--"
+        ]
+    );
+    assert_eq!(fs::read_to_string(taken.join(".keep")).unwrap(), "original");
+    assert!(!parent.join("repo-2").exists());
+}

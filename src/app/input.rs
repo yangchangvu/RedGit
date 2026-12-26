@@ -257,12 +257,13 @@ impl App {
         } else {
             target
         };
-        let mut dialog = Dialog::new(action, target, &t.refs.branch, &t.refs.remotes);
-        if target.is_empty()
-            && let Some((remote, branch)) = t.refs.upstream.split_once('/')
-        {
-            dialog.set_upstream(remote, branch);
-        }
+        let mut dialog =
+            if action == Action::Clone && target.is_empty() && t.failed && t.root.is_absolute() {
+                Dialog::clone_in_folder(&t.root, "")
+            } else {
+                Dialog::new(action, target, &t.refs.branch, &t.refs.remotes)
+            };
+        dialog.attach_refs(&t.refs, target.is_empty());
         dialog.bind_owner(t.id);
         self.dialog_anchor = match action {
             Action::Fetch => self.toolbar_buttons[0],
@@ -270,6 +271,7 @@ impl App {
             Action::Push => self.toolbar_buttons[2],
             Action::Stash => self.toolbar_buttons[3],
             Action::Branch => self.toolbar_buttons[4],
+            Action::Clone | Action::Init => self.dialog_anchor,
             _ => Rect::NOTHING,
         };
         self.dialog = Some(dialog);

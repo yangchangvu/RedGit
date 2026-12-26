@@ -44,6 +44,7 @@ pub struct Refs {
     pub branches: Vec<String>,
     pub remotes: Vec<String>,
     pub remote_branches: Vec<String>,
+    pub tracking: std::collections::BTreeMap<String, String>,
     pub tags: Vec<String>,
     pub stashes: Vec<String>,
     pub worktrees: Vec<String>,
@@ -402,9 +403,14 @@ fn list_refs(repo: &Path) -> Result<Refs> {
         let name = fields.next().unwrap_or_default();
         if let Some(local) = name.strip_prefix("refs/heads/") {
             refs.branches.push(local.to_owned());
-            if fields.next() == Some("*") {
+            let checked_out = fields.next() == Some("*");
+            let upstream = fields.next().unwrap_or_default();
+            if !upstream.is_empty() {
+                refs.tracking.insert(local.to_owned(), upstream.to_owned());
+            }
+            if checked_out {
                 refs.branch = local.into();
-                refs.upstream = fields.next().unwrap_or_default().into();
+                refs.upstream = upstream.into();
                 for entry in fields.next().unwrap_or_default().split(", ") {
                     if let Some(n) = entry.strip_prefix("ahead ") {
                         refs.ahead = n.parse().unwrap_or(0);

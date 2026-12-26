@@ -199,6 +199,15 @@ impl Job {
         };
         let args = step.args.as_slice();
         let label = match args {
+            [cmd, .., remote, branch] if cmd == "fetch" && branch.starts_with("refs/heads/") => {
+                let source = branch
+                    .split_once(':')
+                    .map_or(branch.as_str(), |(src, _)| src);
+                format!(
+                    "{remote}/{}",
+                    source.strip_prefix("refs/heads/").unwrap_or(source)
+                )
+            }
             [cmd, .., remote] if cmd == "fetch" => {
                 if remote == "--all" {
                     "All remotes".into()
@@ -206,11 +215,16 @@ impl Job {
                     remote.clone()
                 }
             }
-            [cmd, .., remote, branch] if cmd == "pull" => format!("{remote}/{branch}"),
+            [cmd, .., remote, branch] if cmd == "pull" => {
+                format!(
+                    "{remote}/{}",
+                    branch.strip_prefix("refs/heads/").unwrap_or(branch)
+                )
+            }
             [cmd, .., remote, refs] if cmd == "push" => {
                 let (src, dst) = refs.split_once(':').unwrap_or((refs, refs));
-                let src = src.trim_start_matches("refs/heads/");
-                let dst = dst.trim_start_matches("refs/heads/");
+                let src = src.strip_prefix("refs/heads/").unwrap_or(src);
+                let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
                 if src == dst {
                     format!("{remote}/{dst}")
                 } else {
@@ -251,6 +265,21 @@ impl Job {
         }
         if cancel.load(Ordering::Acquire) {
             return Err("Stopped before starting.".into());
+        }
+        if let Some(branch) = &self.expected_branch {
+            let current = git(dir, env)
+                .args(["symbolic-ref", "--quiet", "HEAD"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !current.status.success()
+                || String::from_utf8_lossy(&current.stdout).trim_end()
+                    != format!("refs/heads/{branch}")
+            {
+                return Err(
+                    "The checked-out branch changed. Refresh the repository and review Pull again."
+                        .into(),
+                );
+            }
         }
         let old = if self.restore_stash {
             stash_id(dir, env)?

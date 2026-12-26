@@ -62,9 +62,9 @@ fn warning(ui: &mut Ui, msg: &str) {
     ui.colored_label(ui.visuals().warn_fg_color, msg);
 }
 
-const OPEN_SECONDS: f64 = 0.165;
-const SUBMIT_SECONDS: f64 = 0.210;
-const CANCEL_SECONDS: f64 = 0.128;
+const OPEN_SECONDS: f64 = 0.268;
+const SUBMIT_SECONDS: f64 = 0.312;
+const CANCEL_SECONDS: f64 = 0.196;
 
 fn exit_id() -> Id {
     Id::new("redgit_git_dialog_exit")
@@ -84,7 +84,14 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 fn veil(t: f32) -> Color32 {
-    Color32::from_black_alpha((62. * t).round() as u8)
+    Color32::from_black_alpha((52. * t).round() as u8)
+}
+
+// A small bend keeps lateral toolbar launches light. Scale the lift with
+// vertical travel so local, unanchored dialogs never overshoot their target.
+fn travel_center(start: Pos2, end: Pos2, t: f32) -> Pos2 {
+    let lift = ((end.y - start.y).abs() * 0.045).min(13.);
+    start.lerp(end, t) - vec2(0., 4. * lift * t * (1. - t))
 }
 
 #[derive(Clone, Copy)]
@@ -92,35 +99,63 @@ struct Pose {
     center: Pos2,
     scale: f32,
     alpha: f32,
+    scrim: f32,
+    opening: Option<(Rect, f32)>,
 }
 
 impl Pose {
-    fn dock(card: Rect, dock: Rect) -> Self {
+    fn dock(card: Rect, dock: Rect) -> (Pos2, f32) {
         if dock.is_finite() && dock.is_positive() {
             let scale = (dock.width() / card.width())
                 .min(dock.height() / card.height())
                 .clamp(0.065, 0.38);
-            Self {
-                center: dock.center(),
-                scale,
-                alpha: 0.,
-            }
+            (dock.center(), scale)
         } else {
-            Self {
-                center: card.center() - vec2(0., 12.),
-                scale: 0.95,
-                alpha: 0.,
-            }
+            (card.center() - vec2(0., 12.), 0.95)
         }
     }
 
     fn opening(card: Rect, dock: Rect, t: f32) -> Self {
-        let source = Self::dock(card, dock);
-        let ease = 1. - (1. - t).powi(3);
+        let (start, scale) = Self::dock(card, dock);
+        let t = t.clamp(0., 1.);
+        // Ease out after a short acceleration. Both endpoint velocities
+        // vanish. Position settles slightly ahead of the card's expansion.
+        let travel = 1. - (1. - t).powi(5) * (1. + 5. * t);
+        let grow = 1. - (1. - t).powi(4) * (1. + 4. * t);
         Self {
-            center: source.center.lerp(card.center(), ease),
-            scale: mix(source.scale, 1., ease),
-            alpha: smooth(t / 0.58),
+            center: travel_center(start, card.center(), travel),
+            scale: mix(scale, 1., grow),
+            alpha: smooth(t / 0.55),
+            scrim: smooth(t * 1.45),
+            opening: (t < 1.).then_some((dock, t)),
+        }
+    }
+
+    fn departure(self, card: Rect, dock: Rect, submitted: bool, elapsed: f64, t: f32) -> Self {
+        // Enter/Esc can arrive while the dialog is still moving. Continue the
+        // opening trajectory briefly, easing its velocity to zero as the exit
+        // takes over. This preserves the exact starting pose and velocity.
+        let from = if let Some((origin, at)) = self.opening {
+            // Integral of the velocity (1 - u)^2. At most 16 ms of extra
+            // opening travel remains, even on a long or dropped frame.
+            const BRAKE: f64 = 0.048;
+            let u = phase(elapsed, BRAKE);
+            let carry = (BRAKE / (3. * OPEN_SECONDS)) as f32 * (1. - (1. - u).powi(3));
+            Self::opening(card, origin, at + carry)
+        } else {
+            self
+        };
+        let (target, scale) = Self::dock(card, dock);
+        let bias = if submitted { 0.04 } else { 0.22 };
+        let travel = smooth(t + bias * t * (1. - t));
+        let shrink = smooth(t + 0.32 * t * (1. - t));
+        let fade_at = if submitted { 0.18 } else { 0.08 };
+        Self {
+            center: travel_center(from.center, target, travel),
+            scale: mix(from.scale, scale, shrink),
+            alpha: from.alpha * (1. - smooth((t - fade_at) / (1. - fade_at))),
+            scrim: from.scrim * (1. - smooth(t / 0.78)),
+            opening: None,
         }
     }
 
@@ -160,7 +195,8 @@ impl Exit {
         } else {
             CANCEL_SECONDS
         };
-        let t = phase(now(ctx) - self.start, duration);
+        let elapsed = (now(ctx) - self.start).max(0.);
+        let t = phase(elapsed, duration);
         if t >= 1. {
             return false;
         }
@@ -169,25 +205,14 @@ impl Exit {
         } else {
             self.target
         };
-        let dest = Pose::dock(self.card, dock);
-        let travel = if self.submitted {
-            smooth(t)
-        } else {
-            1. - (1. - t).powi(2)
-        };
-        let pose = Pose {
-            center: self.from.center.lerp(dest.center, travel),
-            scale: mix(self.from.scale, dest.scale, travel),
-            alpha: self.from.alpha * (1. - smooth((t - 0.25) / 0.75)),
-        };
+        let pose = self
+            .from
+            .departure(self.card, dock, self.submitted, elapsed, t);
         let screen = ctx.content_rect();
         let layer = LayerId::new(Order::Foreground, exit_id());
         ctx.graphics_mut(|layers| {
             let list = layers.entry(layer);
-            list.add(
-                screen,
-                Shape::rect_filled(screen, 0, veil(self.from.alpha * (1. - smooth(t * 1.55)))),
-            );
+            list.add(screen, Shape::rect_filled(screen, 0, veil(pose.scrim)));
             for mut part in self.shapes.iter().cloned() {
                 pose.transform(self.card, &mut part);
                 list.add(part.clip_rect.intersect(screen), part.shape);
@@ -291,6 +316,10 @@ impl Dialog {
         // Reserve an untransformed scrim below the live window contents.
         let painter = ctx.layer_painter(layer);
         let scrim = painter.add(Shape::Noop);
+        let checking = self.destination.checking.is_some();
+        let missing_remote = matches!(self.action, Action::Fetch | Action::Pull | Action::Push)
+            && self.remotes.is_empty();
+        self.refs.handled = false;
         let mut submit = false;
         let mut sizing = false;
         let mut focus = self.focus;
@@ -307,12 +336,18 @@ impl Dialog {
             let moving = t < 0.75 && (i.pointer.any_down() || i.pointer.any_released());
             (enter, i.key_pressed(egui::Key::Escape), moving)
         });
+        let panel = if ctx.style().visuals.dark_mode {
+            Color32::from_rgb(33, 39, 49)
+        } else {
+            Color32::WHITE
+        };
         let modal = egui::Modal::new(id)
             .area(area)
             .backdrop_color(Color32::TRANSPARENT)
             .frame(
                 egui::Frame::popup(&ctx.style())
                     .inner_margin(20)
+                    .fill(panel)
                     .corner_radius(11),
             )
             .show(ctx, |ui| {
@@ -323,10 +358,47 @@ impl Dialog {
                     ui.disable();
                     ui.set_opacity(1.);
                 }
-                ui.set_width(400_f32.min((screen.width() - 72.).max(235.)));
+                let width = match self.action {
+                    Action::Clone => 494_f32,
+                    Action::Push | Action::Fetch | Action::Pull => 464.,
+                    _ => 420.,
+                };
+                ui.set_width(width.min((screen.width() - 72.).max(235.)));
                 ui.spacing_mut().item_spacing = vec2(9., 7.);
                 ui.spacing_mut().button_padding = vec2(11., 5.);
-                ui.spacing_mut().interact_size.y = 25.;
+                ui.spacing_mut().interact_size.y = 29.;
+                ui.style_mut().spacing.window_margin = egui::Margin::same(10);
+                let dark = ui.visuals().dark_mode;
+                let visuals = ui.visuals_mut();
+                let line = if dark {
+                    Color32::from_rgb(71, 83, 103)
+                } else {
+                    Color32::from_rgb(191, 204, 222)
+                };
+                visuals.hyperlink_color = if dark {
+                    Color32::from_rgb(128, 192, 255)
+                } else {
+                    Color32::from_rgb(16, 88, 164)
+                };
+                visuals.weak_text_color = Some(if dark {
+                    Color32::from_rgb(181, 194, 214)
+                } else {
+                    Color32::from_rgb(83, 100, 121)
+                });
+                visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, line);
+                visuals.widgets.inactive.weak_bg_fill = if dark {
+                    Color32::from_rgb(49, 57, 70)
+                } else {
+                    Color32::from_rgb(248, 250, 253)
+                };
+                visuals.widgets.inactive.corner_radius = 5.into();
+                visuals.widgets.hovered.corner_radius = 5.into();
+                visuals.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, line);
+                visuals.selection.bg_fill = if dark {
+                    Color32::from_rgb(43, 78, 117)
+                } else {
+                    Color32::from_rgb(203, 226, 253)
+                };
                 ui.horizontal(|ui| {
                     header_icon(ui, self.action);
                     ui.label(RichText::new(label).strong().size(18.));
@@ -346,14 +418,34 @@ impl Dialog {
                 });
                 ui.add_space(3.);
                 egui::ScrollArea::vertical()
-                    .max_height((screen.height() - 208.).max(90.))
+                    .max_height(
+                        (screen.height()
+                            - if self.action == Action::Clone && !self.error.is_empty() {
+                                268.
+                            } else {
+                                208.
+                            })
+                        .max(90.),
+                    )
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
+                        if checking {
+                            ui.disable();
+                        }
                         self.form(ui);
-                        if !self.error.is_empty() {
+                        if self.action != Action::Clone && !self.error.is_empty() {
                             ui.colored_label(ui.visuals().error_fg_color, &self.error);
                         }
                     });
+                if self.action == Action::Clone && !self.error.is_empty() {
+                    ui.colored_label(ui.visuals().error_fg_color, &self.error);
+                    if self.destination.existing.is_some()
+                        && ui.link("Open existing repository").clicked()
+                    {
+                        self.destination.open = self.destination.existing.take();
+                        self.closed = true;
+                    }
+                }
                 ui.add_space(5.);
                 ui.separator();
                 ui.add_space(2.);
@@ -369,7 +461,12 @@ impl Dialog {
                             .stroke(Stroke::NONE)
                             .corner_radius(5)
                             .min_size(vec2(90., 31.));
-                    submit = ui.add(button).clicked();
+                    submit = ui
+                        .add_enabled(!checking && !missing_remote, button)
+                        .clicked();
+                    if checking {
+                        ui.spinner();
+                    }
                     if ui
                         .add(
                             egui::Button::new("Cancel")
@@ -386,7 +483,9 @@ impl Dialog {
                 }
             });
         self.focus = focus;
-        if (!popup_open && escape) || (!click_while_moving && modal.should_close()) {
+        if !self.refs.handled
+            && ((!popup_open && escape) || (!click_while_moving && modal.should_close()))
+        {
             self.closed = true;
         }
         if !first
@@ -394,20 +493,48 @@ impl Dialog {
             && !popup_open
             && !egui::Popup::is_any_open(ctx)
             && !self.destructive()
+            && !missing_remote
+            && !self.refs.handled
+            && !self.destination.consumed_enter
             && enter
         {
             submit = true;
         }
         let mut job = None;
-        if submit && !self.closed {
+        if checking && !self.closed {
+            if let Some(result) = self.destination.poll() {
+                match result {
+                    Ok(value) => {
+                        self.closed = true;
+                        job = Some(value)
+                    }
+                    Err(problem) => {
+                        self.error = problem.message;
+                        self.destination.existing = problem.existing;
+                        self.destination.focus_folder = true;
+                        ctx.request_repaint();
+                    }
+                }
+            }
+        } else if submit && !self.closed {
             match self.build() {
+                Ok(value) if self.action == Action::Clone => {
+                    self.error.clear();
+                    self.destination.existing = None;
+                    self.destination.start(ctx, value);
+                    ctx.request_repaint();
+                }
                 Ok(value) => {
                     self.closed = true;
                     job = Some(value);
                 }
                 Err(error) => {
                     self.error = error;
-                    self.focus = true;
+                    if self.action == Action::Clone && !self.name.trim().is_empty() {
+                        self.destination.focus_folder = true;
+                    } else {
+                        self.focus = true;
+                    }
                     ctx.request_repaint();
                 }
             }
@@ -418,10 +545,7 @@ impl Dialog {
         }
         let card = modal.response.rect;
         let pose = Pose::opening(card, anchor, t);
-        painter.set(
-            scrim,
-            Shape::rect_filled(screen, 0, veil(if motion { smooth(t * 1.45) } else { 1. })),
-        );
+        painter.set(scrim, Shape::rect_filled(screen, 0, veil(pose.scrim)));
         if motion && (self.closed || t < 1.) {
             let exit = ctx.graphics_mut(|layers| {
                 let list = layers.entry(layer);
@@ -468,7 +592,7 @@ impl Dialog {
                 | Abort
                 | Skip
         ) || (self.action == Reset && self.choice == 2)
-            || (self.action == Push && self.flags[2])
+            || (matches!(self.action, Push | Fetch) && self.flags[2])
     }
 
     fn pick_remote(&mut self, ui: &mut Ui) {
@@ -491,59 +615,12 @@ impl Dialog {
             });
     }
 
-    fn remote_branch(&mut self, ui: &mut Ui, push: bool) {
-        let destination = if push {
-            "Destination branch"
-        } else {
-            "Remote branch"
-        };
-        ui.horizontal(|ui| {
-            ui.weak(if push {
-                "Push from"
-            } else {
-                "Update local branch"
-            });
-            let branch = if self.branch.is_empty() {
-                "HEAD"
-            } else {
-                &self.branch
-            };
-            ui.add(
-                egui::Label::new(RichText::new(branch).color(ui.visuals().hyperlink_color))
-                    .truncate(),
-            )
-            .on_hover_text(branch);
-        });
-        if ui.available_width() < 345. || self.remotes.is_empty() {
-            self.pick_remote(ui);
-            field(ui, destination, &mut self.target, &mut self.focus);
-        } else {
-            ui.columns(2, |columns| {
-                self.pick_remote(&mut columns[0]);
-                field(
-                    &mut columns[1],
-                    destination,
-                    &mut self.target,
-                    &mut self.focus,
-                );
-            });
-        }
-        ui.add_space(2.);
-    }
-
     fn form(&mut self, ui: &mut Ui) {
         use Action::*;
         let op = self.action;
         match op {
-            Clone | Init => {
-                if op == Clone {
-                    field(
-                        ui,
-                        "Repository URL or local path",
-                        &mut self.name,
-                        &mut self.focus,
-                    );
-                }
+            Clone => self.clone_form(ui),
+            Init => {
                 path_field(
                     ui,
                     "Destination folder",
@@ -551,50 +628,9 @@ impl Dialog {
                     op,
                     &mut self.focus,
                 );
-                if op == Clone {
-                    field(ui, "Branch (optional)", &mut self.note, &mut self.focus);
-                    ui.checkbox(&mut self.flags[0], "Clone submodules recursively");
-                    ui.checkbox(&mut self.flags[1], "Shallow clone (latest revision only)");
-                } else {
-                    field(ui, "Initial branch", &mut self.name, &mut self.focus);
-                }
+                field(ui, "Initial branch", &mut self.name, &mut self.focus);
             }
-            Fetch => {
-                ui.checkbox(&mut self.flags[3], "Fetch all remotes");
-                if !self.flags[3] {
-                    self.pick_remote(ui);
-                }
-                ui.checkbox(&mut self.flags[0], "Fetch all tags");
-                ui.checkbox(&mut self.flags[1], "Remove stale remote-tracking branches");
-                ui.checkbox(&mut self.flags[2], "Force fetch");
-            }
-            Pull => {
-                self.remote_branch(ui, false);
-                choices(
-                    ui,
-                    "Update method",
-                    &mut self.choice,
-                    &[
-                        "Rebase local commits",
-                        "Merge remote changes",
-                        "Fast-forward only",
-                    ],
-                );
-                ui.checkbox(
-                    &mut self.flags[0],
-                    "Automatically stash and reapply local changes",
-                );
-            }
-            Push => {
-                self.remote_branch(ui, true);
-                ui.checkbox(&mut self.flags[0], "Track this remote branch");
-                ui.checkbox(&mut self.flags[1], "Push all tags");
-                ui.checkbox(&mut self.flags[2], "Force push (with lease)");
-                ui.checkbox(&mut self.flags[3], "Skip pre-push hook");
-                if self.flags[2] {
-                    warning(ui, "Force push can overwrite remote commits.");
-                }
-            }
+            Fetch | Pull | Push => self.network_form(ui),
             Branch | Tag => {
                 let tag = op == Tag;
                 field(
@@ -603,7 +639,7 @@ impl Dialog {
                     &mut self.name,
                     &mut self.focus,
                 );
-                field(ui, "Start at", &mut self.target, &mut self.focus);
+                self.revision_field(ui, "Start at");
                 if tag {
                     field(ui, "Annotation (optional)", &mut self.note, &mut self.focus);
                 } else {
@@ -611,7 +647,7 @@ impl Dialog {
                 }
             }
             Checkout => {
-                field(ui, "Branch or revision", &mut self.target, &mut self.focus);
+                self.revision_field(ui, "Branch or revision");
                 ui.checkbox(&mut self.flags[0], "Detach HEAD at this revision");
             }
             RenameBranch => {
@@ -629,15 +665,13 @@ impl Dialog {
             }
             Merge | Rebase => {
                 ui.label(format!("Current branch  {}", self.branch));
-                field(
+                self.revision_field(
                     ui,
                     if op == Merge {
                         "Merge from"
                     } else {
                         "Rebase onto"
                     },
-                    &mut self.target,
-                    &mut self.focus,
                 );
                 if op == Merge {
                     choices(
@@ -658,17 +692,12 @@ impl Dialog {
                 ui.checkbox(&mut self.flags[0], "Automatically stash local changes");
             }
             CherryPick | Revert => {
-                field(ui, "Commit", &mut self.target, &mut self.focus);
+                self.revision_field(ui, "Commit");
                 ui.checkbox(&mut self.flags[0], "Stage changes without committing");
                 ui.checkbox(&mut self.flags[1], "Merge commit · use first parent");
             }
             Reset => {
-                field(
-                    ui,
-                    "Move current branch to",
-                    &mut self.target,
-                    &mut self.focus,
-                );
+                self.revision_field(ui, "Move current branch to");
                 choices(
                     ui,
                     "Reset mode",
@@ -749,7 +778,7 @@ impl Dialog {
                     &mut self.focus,
                 );
                 field(ui, "New branch (optional)", &mut self.name, &mut self.focus);
-                field(ui, "Start at", &mut self.target, &mut self.focus);
+                self.revision_field(ui, "Start at");
             }
             RemoveWorktree => {
                 ui.strong(&self.target);
@@ -809,7 +838,7 @@ impl Dialog {
                 );
             }
             FormatPatch | Archive => {
-                field(ui, "Revision", &mut self.target, &mut self.focus);
+                self.revision_field(ui, "Revision");
                 path_field(
                     ui,
                     if op == Archive {
@@ -938,26 +967,90 @@ mod motion_tests {
         let ctx = Context::default();
         let mut d = action(Action::Pull);
         open(&ctx, &mut d, 0., true, None);
-        let moving = footer(&open(&ctx, &mut d, 0.033, true, None).0, "Cancel");
-        let stable = footer(&open(&ctx, &mut d, 0.23, true, None).0, "Cancel");
+        let moving = footer(&open(&ctx, &mut d, 0.05, true, None).0, "Cancel");
+        let stable = footer(
+            &open(&ctx, &mut d, OPEN_SECONDS + 0.02, true, None).0,
+            "Cancel",
+        );
         assert!(moving.x > dock().center().x && moving.x < stable.x && moving.y < stable.y);
-        let (last, job) = open(&ctx, &mut d, 0.25, true, Some(key(Key::Enter)));
+        let submitted = OPEN_SECONDS + 0.04;
+        let (last, job) = open(&ctx, &mut d, submitted, true, Some(key(Key::Enter)));
         assert_eq!(job.unwrap().title, "Pull");
         assert!(d.closed && exiting(&ctx));
         assert!((footer(&last, "Pull").y - stable.y).abs() <= 1.);
         assert!(
-            open(&ctx, &mut d, 0.28, true, Some(key(Key::Enter)))
+            open(&ctx, &mut d, submitted + 0.01, true, Some(key(Key::Enter)))
                 .1
                 .is_none()
         );
-        let mid = footer(&exit(&ctx, 0.36, 4), "Cancel");
+        let mid = footer(&exit(&ctx, submitted + SUBMIT_SECONDS * 0.5, 4), "Cancel");
         assert!(mid.y < stable.y && mid.y > progress().center().y);
-        let end = footer(&exit(&ctx, 0.45, 4), "Cancel");
+        let end = footer(&exit(&ctx, submitted + SUBMIT_SECONDS - 0.015, 4), "Cancel");
         assert!((end.x - progress().center().x).abs() < 24. && end.y < 100.);
-        exit(&ctx, 0.47, 4);
+        exit(&ctx, submitted + SUBMIT_SECONDS + 0.001, 4);
         assert!(!exiting(&ctx));
     }
 
+    #[test]
+    fn rapid_enter_dispatches_immediately_without_a_visual_jump() {
+        let ctx = Context::default();
+        let mut d = action(Action::Fetch);
+        open(&ctx, &mut d, 0., true, None);
+        open(&ctx, &mut d, 0.018, true, None);
+        let time = OPEN_SECONDS * 0.32;
+        let (live, job) = open(&ctx, &mut d, time, true, Some(key(Key::Enter)));
+        assert_eq!(job.unwrap().title, "Fetch");
+        assert!(d.closed && exiting(&ctx));
+        let copied = exit(&ctx, time, 4);
+        assert!(footer(&copied, "Cancel").distance(footer(&live, "Cancel")) < 0.01);
+        // Turning off animations also retires a pending paint-only snapshot.
+        let _ = ctx.run(input(time + 0.01, vec![]), |ctx| {
+            Dialog::paint_exit(ctx, 4, progress(), false);
+        });
+        assert!(!exiting(&ctx));
+    }
+
+    #[test]
+    fn travel_is_continuous_when_interrupted_and_settles_before_release() {
+        let card = Rect::from_center_size(pos2(640., 360.), vec2(440., 320.));
+        for (submitted, duration, target) in [
+            (true, SUBMIT_SECONDS, progress()),
+            (false, CANCEL_SECONDS, dock()),
+        ] {
+            let step = 0.0001;
+            for at in [0.15, 0.35, 0.75, 1.] {
+                let pose = Pose::opening(card, dock(), at);
+                let before = Pose::opening(card, dock(), at - (step / OPEN_SECONDS) as f32);
+                let start = pose.departure(card, target, submitted, 0., 0.);
+                let after = pose.departure(card, target, submitted, step, (step / duration) as f32);
+                assert!(start.center.distance(pose.center) < 0.001);
+                assert!((start.scale - pose.scale).abs() < 0.0001);
+                assert_eq!(start.alpha, pose.alpha);
+                assert_eq!(start.scrim, pose.scrim);
+                let in_step = pose.center - before.center;
+                let out_step = after.center - start.center;
+                assert!((in_step - out_step).length() < 0.01);
+            }
+            let stable = Pose::opening(card, dock(), 1.);
+            let final_pose = stable.departure(card, target, submitted, duration, 1.);
+            assert!(final_pose.center.distance(target.center()) < 0.001);
+            assert_eq!(final_pose.alpha, 0.);
+            assert_eq!(final_pose.scrim, 0.);
+            let near = stable.departure(
+                card,
+                target,
+                submitted,
+                duration - step,
+                1. - (step / duration) as f32,
+            );
+            assert!(near.center.distance(final_pose.center) < 0.01);
+            assert!((near.scale - final_pose.scale).abs() < 0.001);
+        }
+        let near = Pose::opening(card, dock(), 0.99);
+        assert!(near.center.distance(card.center()) < 0.01);
+        assert!((near.scale - 1.).abs() < 0.001);
+        assert_eq!(near.alpha, 1.);
+    }
     #[test]
     fn escape_returns_to_source_and_tab_switch_cancels_the_overlay() {
         let ctx = Context::default();
@@ -970,9 +1063,9 @@ mod motion_tests {
                 .is_none()
         );
         assert!(d.closed && exiting(&ctx));
-        let end = footer(&exit(&ctx, 0.408, 4), "Cancel");
+        let end = footer(&exit(&ctx, 0.3 + CANCEL_SECONDS - 0.015, 4), "Cancel");
         assert!((end.x - dock().center().x).abs() < 45. && end.y < 115.);
-        exit(&ctx, 0.41, 5);
+        exit(&ctx, 0.3 + CANCEL_SECONDS - 0.01, 5);
         assert!(!exiting(&ctx));
         let mut other = action(Action::Fetch);
         other.bind_owner(9);
@@ -982,6 +1075,30 @@ mod motion_tests {
                 .is_none()
         );
         assert!(other.closed);
+    }
+
+    #[test]
+    fn button_cannot_be_clicked_through_the_launch_then_accepts_one_press() {
+        let ctx = Context::default();
+        let mut layout = action(Action::Fetch);
+        open(&ctx, &mut layout, 0., false, None);
+        let target = footer(&open(&ctx, &mut layout, 0.02, false, None).0, "Fetch");
+        let mut d = action(Action::Fetch);
+        open(&ctx, &mut d, 0.1, true, None);
+        for (t, ready) in [(0.15, false), (0.1 + OPEN_SECONDS + 0.02, true)] {
+            open(&ctx, &mut d, t, true, Some(Event::PointerMoved(target)));
+            for (delta, pressed) in [(0.01, true), (0.02, false)] {
+                let event = Event::PointerButton {
+                    pos: target,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                let (_, job) = open(&ctx, &mut d, t + delta, true, Some(event));
+                assert_eq!(job.is_some(), ready && !pressed);
+            }
+        }
+        assert!(d.closed && exiting(&ctx));
     }
 
     #[test]

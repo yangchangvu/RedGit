@@ -19,6 +19,29 @@ fn name<'a>(s: &'a str, field: &str) -> Result<&'a str, String> {
     Ok(s)
 }
 
+// Network dialogs take a single branch, never a revision expression,
+// wildcard, negative fetch refspec, or a push deletion refspec. Keep every
+// component after refs/heads/, including any slashes in the branch name.
+fn network_branch<'a>(input: &'a str, field: &str) -> Result<&'a str, String> {
+    let raw = input.trim();
+    let short = raw.strip_prefix("refs/heads/").unwrap_or(raw);
+    let branch = name(short, field)?;
+    if (raw.starts_with("refs/") && !raw.starts_with("refs/heads/"))
+        || matches!(branch, "HEAD" | "@")
+        || branch.ends_with('.')
+        || branch.contains("@{")
+        || input.chars().any(char::is_control)
+        || branch
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.') || part.ends_with(".lock"))
+    {
+        return Err(format!(
+            "Enter a valid {field}, such as main or feature/login."
+        ));
+    }
+    Ok(branch)
+}
+
 fn location(s: &str) -> Result<&str, String> {
     let s = value(s, "repository URL or local path")?;
     if s.contains("::") && !s.contains("://") {
@@ -57,54 +80,96 @@ impl Dialog {
         let mut open = None;
         let cmd = Step::cmd;
         let step = match self.action {
-            Clone | Init => {
+            Clone => {
+                let source = location(&self.name)?;
+                let dest = self.destination.path(source, &self.target)?;
+                let mut s = cmd(&["clone", "--progress"]);
+                s.option(a, "--recurse-submodules");
+                s.option(b, "--depth=1");
+                if !self.note.trim().is_empty() {
+                    s.push("--branch");
+                    s.push(name(&self.note, "branch")?);
+                }
+                s.push("--");
+                s.push(source);
+                s.push(dest.to_str().ok_or("Invalid destination path.")?);
+                open = Some(dest);
+                s
+            }
+            Init => {
                 let dest = value(&self.target, "destination folder")?;
                 if !Path::new(dest).is_absolute() {
                     return Err("Use an absolute destination path.".into());
                 }
                 open = Some(PathBuf::from(dest));
-                if self.action == Clone {
-                    let mut s = cmd(&["clone", "--progress"]);
-                    s.option(a, "--recurse-submodules");
-                    s.option(b, "--depth=1");
-                    if !self.note.trim().is_empty() {
-                        s.push("--branch");
-                        s.push(name(&self.note, "branch")?);
-                    }
-                    s.push("--");
-                    s.push(location(&self.name)?);
-                    s.push(dest);
-                    s
-                } else {
-                    cmd(&["init", "--initial-branch", branch()?, "--", dest])
-                }
+                cmd(&["init", "--initial-branch", branch()?, "--", dest])
             }
             Fetch => {
+                if self.remotes.is_empty() {
+                    return Err("Add a remote first.".into());
+                }
                 let mut s = cmd(&["fetch", "--progress"]);
                 s.push(if a { "--tags" } else { "--no-tags" });
-                s.option(b, "--prune");
+                s.push(if b { "--prune" } else { "--no-prune" });
+                // Pruning remote branches must not imply pruning local tags.
+                s.push("--no-prune-tags");
                 s.option(c, "--force");
-                s.push(if d { "--all" } else { self.remote()? });
+                if d {
+                    s.push("--all");
+                } else {
+                    let remote = self.remote()?;
+                    if self.target.trim().is_empty() {
+                        s.push(remote);
+                    } else {
+                        let branch = network_branch(&self.target, "remote branch")?;
+                        // Do not also update additional destinations from an
+                        // overlapping remote.<name>.fetch rule (e.g. a mirror).
+                        s.push("--refmap=");
+                        s.push(remote);
+                        s.push(&format!(
+                            "refs/heads/{branch}:refs/remotes/{remote}/{branch}"
+                        ));
+                    }
+                }
                 s
             }
             Pull => {
+                network_branch(&self.branch, "checked-out branch")?;
+                let source = network_branch(&self.target, "remote branch")?;
                 let mut s = cmd(&["pull", "--progress", "--no-edit"]);
-                s.push(["--rebase", "--no-rebase", "--ff-only"][self.choice]);
+                match self.choice {
+                    0 => s.push("--rebase"),
+                    1 => {
+                        s.push("--no-rebase");
+                        s.push("--ff");
+                    }
+                    2 => {
+                        s.push("--no-rebase");
+                        s.push("--ff-only");
+                    }
+                    _ => return Err("Choose a pull strategy.".into()),
+                }
                 s.push(if a { "--autostash" } else { "--no-autostash" });
                 s.push(self.remote()?);
-                s.push(name(&self.target, "source branch")?);
+                s.push(&format!("refs/heads/{source}"));
                 s
             }
             Push => {
-                let source = name(&self.branch, "current branch")?;
-                if source == "HEAD" {
-                    return Err("Check out a local branch before pushing.".into());
+                let source = network_branch(&self.branch, "local source branch")?;
+                if !self.refs.local.is_empty()
+                    && !self.refs.local.iter().any(|local| local == source)
+                {
+                    return Err("Select an existing local branch to push.".into());
                 }
-                let dest = name(&self.target, "destination branch")?;
+                let dest = network_branch(&self.target, "destination branch")?;
                 let mut s = cmd(&["push", "--progress"]);
                 s.option(a, "--set-upstream");
                 s.option(b, "--tags");
-                s.option(c, "--force-with-lease");
+                if c {
+                    // Only the selected branch may be force-updated, even
+                    // when the user also elects to push tags.
+                    s.push(&format!("--force-with-lease=refs/heads/{dest}"));
+                }
                 s.option(d, "--no-verify");
                 s.push(self.remote()?);
                 s.push(&format!("refs/heads/{source}:refs/heads/{dest}"));
@@ -361,6 +426,10 @@ impl Dialog {
         let mut job = Job::from_step(title, step);
         job.steps.extend(more);
         job.restore_stash = self.action == Stash && self.choice == 2;
+        if self.action == Pull {
+            job.expected_branch =
+                Some(network_branch(&self.branch, "checked-out branch")?.to_owned());
+        }
         job.open = open;
         Ok(job)
     }

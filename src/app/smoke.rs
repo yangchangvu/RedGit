@@ -1,6 +1,17 @@
 //! Headless mouse and keyboard checks exercise the same layout used on Windows.
 use super::*;
 use std::{fs, process::Command, thread};
+fn fixture_command() -> Command {
+    let mut cmd = Command::new(redgit::read_git_exe());
+    // Isolate Git from the parent console exactly as the desktop app does.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.env("GIT_ALLOW_PROTOCOL", "file");
+    cmd
+}
 fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
     let input = RawInput {
         screen_rect: Some(box_at(0., 0., 1280., 720.)),
@@ -69,7 +80,7 @@ fn desktop_mouse_git_and_cache() {
     ));
     fs::create_dir(&root).unwrap();
     let git = |args: &[&str]| {
-        let out = Command::new(redgit::read_git_exe())
+        let out = fixture_command()
             .current_dir(&root)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", root.join("none"))
@@ -240,7 +251,7 @@ fn push_from_toolbar_to_progress_uses_local_remote() {
     ));
     fs::create_dir(&root).unwrap();
     let git = |args: &[&str]| {
-        let out = Command::new(redgit::read_git_exe())
+        let out = fixture_command()
             .current_dir(&root)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", root.join("none"))
@@ -316,4 +327,62 @@ fn push_from_toolbar_to_progress_uses_local_remote() {
     );
     drop(app);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn welcome_button_has_room_for_the_hover_border() {
+    for (w, h) in [(900., 540.), (1280., 720.)] {
+        let ctx = Context::default();
+        crate::style::fonts(&ctx);
+        let mut app = App::start(&ctx, vec![], None);
+        let input = || RawInput {
+            screen_rect: Some(box_at(0., 0., w, h)),
+            ..Default::default()
+        };
+        let paint = |app: &mut App, input: RawInput| {
+            ctx.run(input, |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    app.content(ui, ui.max_rect());
+                });
+            })
+        };
+        let layout = paint(&mut app, input());
+        let center = layout
+            .shapes
+            .iter()
+            .find_map(|shape| {
+                if let Shape::Text(t) = &shape.shape
+                    && t.galley.text() == "Open repository"
+                {
+                    Some(t.pos + t.galley.size() / 2.)
+                } else {
+                    None
+                }
+            })
+            .expect("Welcome screen");
+        let mut hover = input();
+        hover.events.push(Event::PointerMoved(center));
+        let hovered = paint(&mut app, hover);
+        let edge = hovered
+            .shapes
+            .iter()
+            .find_map(|s| {
+                if let Shape::Rect(rect) = &s.shape
+                    && rect.rect.contains(center)
+                    && (rect.rect.width() - 158.).abs() < 1.
+                    && rect.stroke.width > 1.
+                {
+                    Some((s.clip_rect, rect.rect.expand(1.5)))
+                } else {
+                    None
+                }
+            })
+            .expect("Hover outline");
+        assert!(
+            edge.0.contains_rect(edge.1),
+            "clip {:?} cuts {:?}",
+            edge.0,
+            edge.1
+        );
+    }
 }

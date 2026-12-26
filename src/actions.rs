@@ -3,8 +3,13 @@ use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod branch_picker;
+mod clone;
 mod commands;
 mod dialog;
+#[cfg(test)]
+mod network_tests;
+mod options;
 mod rebase;
 pub use rebase::{RebaseEditor, rebase_helper};
 mod runner;
@@ -43,6 +48,8 @@ actions! {
 pub struct Dialog {
     pub closed: bool,
     owner: Option<usize>,
+    destination: clone::Destination,
+    refs: options::Choices,
     entered: Option<f64>,
     action: Action,
     branch: String,
@@ -106,6 +113,8 @@ impl Dialog {
         Self {
             closed: false,
             owner: None,
+            destination: clone::Destination::new(target),
+            refs: options::Choices::default(),
             entered: None,
             action,
             branch: branch.to_owned(),
@@ -154,6 +163,7 @@ pub struct Job {
     pub open: Option<PathBuf>,
     steps: Vec<Step>,
     restore_stash: bool,
+    expected_branch: Option<String>,
     invalid: Option<String>,
 }
 

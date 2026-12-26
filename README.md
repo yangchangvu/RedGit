@@ -1,4 +1,4 @@
-# RedGit · Rust 0.2.2
+# RedGit · Rust 0.2.3
 
 [**Tải bộ cài Windows x64**](https://github.com/yangchangvu/RedGit/releases/latest/download/RedGit-Rust-Setup-x64.msi) · [**Bản portable**](https://github.com/yangchangvu/RedGit/releases/latest/download/RedGit-Rust-win-x64.zip) · [Ghi chú phát hành và SHA-256](https://github.com/yangchangvu/RedGit/releases/latest)
 
@@ -13,6 +13,23 @@ Cài [Git for Windows](https://git-scm.com/downloads/win) và kiểm tra `git --
 - **Dòng lệnh** — Chạy `RedGit.exe D:\RedGit` hoặc kéo thư mục repo vào cửa sổ. Dùng `REDGIT_GIT` để chỉ định đường dẫn tuyệt đối đến Git khi cần. Dùng `REDGIT_DATA` để chỉ định thư mục cấu hình riêng.
 
 Khi mở lần đầu, chọn **Open repository**, **Clone** hoặc **Initialize**. **Import from Fork** lấy các đường dẫn checkout hợp lệ từ danh sách cục bộ của Fork.
+
+## Clone vào thư mục có dữ liệu
+
+Chọn **Clone…**, dán URL hoặc đường dẫn đến repo nguồn, rồi bấm **Browse…** ở mục **Parent folder**. Mặc định RedGit thêm một thư mục con đặt theo tên repo. Ví dụ, với `https://github.com/yangchangvu/RedGit.git` và thư mục cha `D:\dev\exts`, đích là `D:\dev\exts\RedGit`.
+
+- Sửa **Folder name** để đặt tên khác, hoặc bấm **Auto** để dùng lại tên theo URL. Kiểm tra đường dẫn đầy đủ ở **Clone into**.
+- Nếu đã tạo sẵn một thư mục trống và muốn dùng trực tiếp, bỏ chọn **Create a new folder for this repository**. Khi đích có dữ liệu, hộp thoại giữ nguyên lựa chọn và cho đổi đường dẫn. Nếu đó là repo, bạn có thể mở nó bằng **Open existing repository**.
+- **Advanced options** cho phép chọn nhánh ban đầu, clone cả submodule hoặc chỉ lấy lịch sử gần nhất.
+
+## Chọn nhánh trong hộp thoại
+
+Bấm mũi tên trong ô nhánh để chọn, hoặc gõ để lọc các nhánh đã có thông tin trên máy. Khi danh sách mở, dùng ↑/↓ rồi Enter để chọn. Esc khôi phục giá trị trước khi sửa. Nếu nhánh từ xa chưa hiện, hãy Fetch để cập nhật danh sách.
+
+- **Pull** hiển thị hướng từ nhánh remote vào nhánh đang checkout. Chọn Rebase, Merge hoặc Fast-forward only, kèm tùy chọn tạm cất thay đổi. Nếu nhánh local đã thay đổi trước khi chạy, RedGit dừng để bạn kiểm tra lại.
+- **Push** cho chọn nhánh local, remote và tên nhánh đích. Kiểm tra chiều mũi tên trước khi xác nhận. Có thể đặt upstream, gửi tag hoặc mở Advanced options để dùng force-with-lease hay bỏ qua hook.
+- **Fetch** cho chọn một nhánh, để trống để lấy các nhánh theo cấu hình của remote, hoặc chọn tất cả remote khi có nhiều remote. Có tùy chọn tải tag và prune các nhánh theo dõi đã cũ.
+- Các số ↑/↓ dựa trên dữ liệu theo dõi cục bộ của nhánh hiện tại. Danh sách nhánh cũng có trong Checkout, Merge, Rebase, Reset và khi chọn điểm bắt đầu cho nhánh hoặc tag.
 
 ## Cập nhật từ GitHub Releases
 

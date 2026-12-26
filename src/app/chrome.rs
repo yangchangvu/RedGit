@@ -506,7 +506,11 @@ impl App {
             644.,
             r.height() * 0.82,
         );
+        // Keep the keyboard ring, border and hover expansion inside the parent.
+        // The layout stays aligned with the title, but painting gets a gutter.
+        let clip = ui.clip_rect().intersect(r);
         surface(ui, rect, p.bg, "welcome", |ui| {
+            ui.set_clip_rect(rect.expand(6.).intersect(clip));
             ui.horizontal(|ui| {
                 icon(ui, ui.cursor().min + vec2(18., 21.), "\u{e8ad}", 27., p.red);
                 ui.add_space(39.);
@@ -518,18 +522,60 @@ impl App {
                     .color(p.muted)
                     .size(15.),
             );
-            ui.add_space(16.);
+            ui.add_space(17.);
             ui.horizontal(|ui| {
-                for (label, cmd) in [
-                    ("Open repository", Cmd::Open),
-                    ("Clone", Cmd::Action(Action::Clone, "".into())),
-                    ("Initialize", Cmd::Action(Action::Init, "".into())),
-                    ("Import from Fork", Cmd::ImportFork),
+                ui.spacing_mut().item_spacing.x = 10.;
+                for (label, cmd, w, tip) in [
+                    (
+                        "Open repository",
+                        Cmd::Open,
+                        154.,
+                        "Open a local Git checkout  ·  Ctrl+O",
+                    ),
+                    (
+                        "Clone…",
+                        Cmd::Action(Action::Clone, "".into()),
+                        111.,
+                        "Clone a URL into a new folder",
+                    ),
+                    (
+                        "Initialize…",
+                        Cmd::Action(Action::Init, "".into()),
+                        119.,
+                        "Start a Git repository in a folder",
+                    ),
+                    (
+                        "Import from Fork",
+                        Cmd::ImportFork,
+                        151.,
+                        "Add local repositories to Recent",
+                    ),
                 ] {
-                    if ui
-                        .add(Button::new(label).min_size(vec2(109., 30.)))
-                        .clicked()
-                    {
+                    let primary = matches!(cmd, Cmd::Open);
+                    let (bg, ink, border) = if primary {
+                        let accent = rgb(0x1565be);
+                        (accent, Color32::WHITE, accent)
+                    } else {
+                        (p.soft, p.text, p.line)
+                    };
+                    let btn = Button::new(RichText::new(label).font(bold(13.)).color(ink))
+                        .min_size(vec2(w, 35.))
+                        .corner_radius(6)
+                        .stroke(Stroke::new(1_f32, border))
+                        .fill(bg);
+                    let response = ui.add(btn).on_hover_text(tip);
+                    if response.hovered() || response.has_focus() {
+                        ui.painter().rect_stroke(
+                            response.rect.expand(2.),
+                            8,
+                            (1.5, p.blue.gamma_multiply(0.65)),
+                            StrokeKind::Outside,
+                        );
+                    }
+                    if response.clicked() {
+                        if matches!(cmd, Cmd::Action(..)) {
+                            self.dialog_anchor = response.rect;
+                        }
                         self.cmds.push(cmd)
                     }
                 }

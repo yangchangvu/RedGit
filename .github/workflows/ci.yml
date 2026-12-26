@@ -78,7 +78,15 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.2 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.3 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Clone dùng thư mục cha đã chọn, tự gợi ý tên thư mục con và hiển thị đích trước khi chạy. Nếu đích đã có dữ liệu, bạn có thể sửa đường dẫn ngay trong hộp thoại.
+          - Sửa viền nút Open repository và làm mềm chuyển động mở, hủy, thu hộp thoại vào thanh tiến trình.
+          - Tìm nhánh bằng chuột hoặc bàn phím. Pull và Push hiển thị hướng cập nhật, Push cho chọn nhánh local, Fetch hỗ trợ lấy riêng từng nhánh.
+          - Từ RedGit Rust 0.2.2, có thể cập nhật tại **Help → Check for Updates**.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.2 ]]; then
             cat >> "$notes" <<'CHANGES'
           Đây là bản phát hành ổn định đầu tiên của RedGit viết bằng Rust. Giao diện dùng phông Be Vietnam Pro, hỗ trợ chọn cả thư mục và tách tiêu đề commit khỏi phần mô tả. Bấm vào tiến trình Git trên thanh công cụ để xem bước đang chạy, thời gian chờ và dữ liệu Git vừa gửi. Chọn **Help → Check for Updates** để kiểm tra bản ổn định mới từ GitHub Releases.
 

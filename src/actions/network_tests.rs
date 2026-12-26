@@ -1,0 +1,331 @@
+//! Network-operation integration tests run exclusively against disposable
+//! repositories. Refuse every transport except the local filesystem.
+use super::*;
+use std::{
+    fs,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn dialog(action: Action, branch: &str, target: &str) -> Dialog {
+    Dialog::new(action, target, branch, &["origin".into(), "other".into()])
+}
+
+struct Local {
+    parent: PathBuf,
+    origin: PathBuf,
+    work: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+impl Local {
+    fn new() -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let parent =
+            std::env::temp_dir().join(format!("redgit network {}-{stamp}", std::process::id()));
+        fs::create_dir(&parent).unwrap();
+        let origin = parent.join("origin");
+        let work = parent.join("work");
+        let env = [
+            ("GIT_ALLOW_PROTOCOL", "file"),
+            ("GIT_CONFIG_GLOBAL", ""),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "core.autocrlf"),
+            ("GIT_CONFIG_VALUE_0", "false"),
+            ("GIT_AUTHOR_NAME", "Dev"),
+            ("GIT_AUTHOR_EMAIL", "dev@example.invalid"),
+            ("GIT_COMMITTER_NAME", "Dev"),
+            ("GIT_COMMITTER_EMAIL", "dev@example.invalid"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let pair = Self {
+            parent,
+            origin,
+            work,
+            env,
+        };
+        pair.git(&pair.parent, &["init", "-q", "-b", "main", "origin"]);
+        pair.add(&pair.origin, "base");
+        pair.git(&pair.parent, &["clone", "-q", "origin", "work"]);
+        pair
+    }
+    fn git(&self, path: &Path, args: &[&str]) -> String {
+        let out = runner::git(path, &self.env).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}  {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim_end().into()
+    }
+    fn rev(&self, path: &Path, rev: &str) -> String {
+        self.git(path, &["rev-parse", "--verify", rev])
+    }
+    fn add(&self, path: &Path, file: &str) {
+        fs::write(path.join(file), format!("content of {file}\n")).unwrap();
+        self.git(path, &["add", "--", file]);
+        self.git(path, &["commit", "-qm", file]);
+    }
+    fn run(&self, dialog: &Dialog) -> Result<String, String> {
+        dialog
+            .build()?
+            .run(&self.work, &AtomicBool::new(false), |_| {}, &self.env)
+    }
+}
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.parent);
+    }
+}
+
+#[test]
+fn network_context_exact_branches_and_invalid_refspecs() {
+    let mut push = dialog(Action::Push, "refs/heads/feature/ui", "refs/heads/team/new");
+    push.remote = "other".into();
+    push.refs.local = vec!["main".into()];
+    assert!(push.build().is_err());
+    push.refs.local.push("feature/ui".into());
+    push.flags = [true; 4];
+    let job = push.build().unwrap();
+    assert_eq!(job.context(), "feature/ui → other/team/new");
+    assert_eq!(
+        job.steps[0].args,
+        [
+            "push",
+            "--progress",
+            "--set-upstream",
+            "--tags",
+            "--force-with-lease=refs/heads/team/new",
+            "--no-verify",
+            "other",
+            "refs/heads/feature/ui:refs/heads/team/new"
+        ]
+    );
+    let fetch = dialog(Action::Fetch, "main", "refs/heads/feature/new");
+    assert_eq!(fetch.build().unwrap().context(), "origin/feature/new");
+    let pull = dialog(Action::Pull, "main", "refs/heads/release/v2");
+    assert_eq!(pull.build().unwrap().context(), "origin/release/v2");
+    for invalid in [
+        "-x",
+        "@{1}",
+        "x:y",
+        "feature/../topic",
+        "refs/tags/v1",
+        "refs/remotes/origin/dev",
+        "^test",
+        "HEAD",
+        "a//b",
+        "foo/",
+        "feature/.pre",
+        "a.lock/v1",
+        "dev\t",
+        "heads/*",
+        "+refs/heads/feature",
+    ] {
+        assert!(
+            dialog(Action::Push, invalid, "published").build().is_err(),
+            "{invalid:?}"
+        );
+        for kind in [Action::Pull, Action::Fetch, Action::Push] {
+            assert!(
+                dialog(kind, "main", invalid).build().is_err(),
+                "{kind:?} {invalid:?}"
+            );
+        }
+    }
+    let mut unknown = dialog(Action::Push, "main", "main");
+    unknown.remote = "unknown".into();
+    assert!(unknown.build().is_err());
+    assert!(Dialog::new(Action::Fetch, "", "main", &[]).build().is_err());
+}
+
+#[test]
+fn fetch_only_the_requested_remote_branch_then_all_and_prune() {
+    let pair = Local::new();
+    let (origin, work) = (&pair.origin, &pair.work);
+    let old = pair.rev(work, "HEAD");
+    pair.add(origin, "update");
+    pair.git(origin, &["branch", "feature/one"]);
+    pair.git(origin, &["branch", "feature/two"]);
+    pair.git(origin, &["tag", "v1"]);
+    pair.git(work, &["remote", "add", "other", origin.to_str().unwrap()]);
+    pair.git(
+        work,
+        &[
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/extra/*",
+        ],
+    );
+    pair.git(work, &["update-ref", "refs/remotes/origin/stale", &old]);
+    let mut fetch = dialog(Action::Fetch, "main", "feature/one");
+    fetch.flags = [false, false, false, false];
+    pair.run(&fetch).unwrap();
+    assert_eq!(
+        pair.rev(work, "refs/remotes/origin/feature/one"),
+        pair.rev(origin, "HEAD")
+    );
+    assert_eq!(pair.rev(work, "refs/remotes/origin/main"), old);
+    assert_eq!(pair.rev(work, "refs/remotes/origin/stale"), old);
+    assert!(
+        pair.git(
+            work,
+            &[
+                "for-each-ref",
+                "refs/remotes/extra",
+                "refs/remotes/origin/feature/two",
+                "refs/remotes/other",
+                "refs/tags"
+            ]
+        )
+        .is_empty()
+    );
+    pair.git(work, &["tag", "personal"]);
+    pair.git(work, &["config", "fetch.pruneTags", "true"]);
+    fetch.flags = [true, true, false, true];
+    assert_eq!(fetch.build().unwrap().context(), "All remotes");
+    pair.run(&fetch).unwrap();
+    assert_eq!(
+        pair.rev(work, "refs/remotes/other/feature/two"),
+        pair.rev(origin, "HEAD")
+    );
+    assert!(
+        pair.git(work, &["for-each-ref", "refs/remotes/origin/stale"])
+            .is_empty()
+    );
+    assert_eq!(pair.rev(work, "refs/tags/personal"), old);
+    assert_eq!(pair.rev(work, "refs/tags/v1"), pair.rev(origin, "HEAD"));
+    pair.git(origin, &["tag", "-f", "v1", &old]);
+    fetch.target.clear();
+    fetch.flags = [true, false, false, false];
+    assert!(pair.run(&fetch).is_err());
+    fetch.flags[2] = true;
+    pair.run(&fetch).unwrap();
+    assert_eq!(pair.rev(work, "refs/tags/v1"), old);
+}
+
+#[test]
+fn push_noncurrent_local_branch_tracking_tags_hooks_and_stale_lease() {
+    let pair = Local::new();
+    let (origin, work) = (&pair.origin, &pair.work);
+    pair.git(work, &["switch", "-c", "feature/login"]);
+    pair.add(work, "from_feature");
+    let feature = pair.rev(work, "HEAD");
+    pair.git(work, &["switch", "main"]);
+    pair.git(work, &["tag", "local-v1"]);
+    let hook = work.join(".git/hooks/pre-push");
+    fs::write(&hook, "#!/bin/sh\necho blocked-by-test-hook >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut push = dialog(Action::Push, "feature/login", "team/demo");
+    assert!(
+        pair.run(&push)
+            .unwrap_err()
+            .contains("blocked-by-test-hook")
+    );
+    assert!(
+        pair.git(origin, &["for-each-ref", "refs/heads/team/demo"])
+            .is_empty()
+    );
+    push.flags = [true, true, false, true];
+    pair.run(&push).unwrap();
+    assert_eq!(pair.rev(origin, "refs/heads/team/demo"), feature);
+    assert_eq!(
+        pair.rev(origin, "refs/tags/local-v1"),
+        pair.rev(work, "HEAD")
+    );
+    assert_eq!(pair.git(work, &["branch", "--show-current"]), "main");
+    assert_eq!(
+        pair.git(work, &["config", "branch.feature/login.merge"]),
+        "refs/heads/team/demo"
+    );
+    assert_eq!(
+        pair.git(work, &["config", "branch.feature/login.remote"]),
+        "origin"
+    );
+    pair.add(origin, "other");
+    pair.git(origin, &["branch", "-f", "team/demo", "HEAD"]);
+    push.flags = [false, false, true, true];
+    assert!(pair.run(&push).is_err());
+    assert_eq!(
+        pair.rev(origin, "refs/heads/team/demo"),
+        pair.rev(origin, "HEAD")
+    );
+    // A rewritten branch requires an explicit force fetch when using
+    // a one-branch refspec. The failed fetch must not update our lease.
+    let mut refresh = dialog(Action::Fetch, "main", "team/demo");
+    assert!(pair.run(&refresh).is_err());
+    assert_eq!(pair.rev(work, "refs/remotes/origin/team/demo"), feature);
+    refresh.flags[2] = true;
+    pair.run(&refresh).unwrap();
+    pair.run(&push).unwrap();
+    assert_eq!(pair.rev(origin, "refs/heads/team/demo"), feature);
+}
+
+#[test]
+fn pull_ff_only_rejects_divergence_and_merge_preserves_both_parents() {
+    let pair = Local::new();
+    let (origin, work) = (&pair.origin, &pair.work);
+    pair.add(work, "local");
+    let local = pair.rev(work, "HEAD");
+    pair.add(origin, "remote");
+    let remote = pair.rev(origin, "HEAD");
+    pair.git(origin, &["branch", "feature/merge"]);
+    pair.git(origin, &["tag", "feature/merge", "HEAD~"]);
+    pair.git(work, &["config", "pull.rebase", "true"]);
+    pair.git(work, &["config", "pull.ff", "only"]);
+    let mut pull = dialog(Action::Pull, "main", "feature/merge");
+    pull.choice = 2;
+    assert!(pair.run(&pull).is_err());
+    assert_eq!(pair.rev(work, "HEAD"), local);
+    pull.choice = 1;
+    pair.run(&pull).unwrap();
+    assert_eq!(pair.rev(work, "HEAD^1"), local);
+    assert_eq!(pair.rev(work, "HEAD^2"), remote);
+}
+
+#[test]
+fn pull_rebase_autostash_preserves_edits_and_untracked_files() {
+    let pair = Local::new();
+    let (origin, work) = (&pair.origin, &pair.work);
+    pair.add(work, "local");
+    let local = pair.rev(work, "HEAD");
+    pair.add(origin, "remote");
+    let remote = pair.rev(origin, "HEAD");
+    fs::write(work.join("base"), "unfinished\n").unwrap();
+    fs::write(work.join("new"), "untracked\n").unwrap();
+    pair.git(work, &["config", "rebase.autoStash", "true"]);
+    let mut pull = dialog(Action::Pull, "main", "main");
+    pull.flags[0] = false;
+    assert!(pair.run(&pull).is_err());
+    assert_eq!(pair.rev(work, "HEAD"), local);
+    pull.flags[0] = true;
+    pair.run(&pull).unwrap();
+    assert_eq!(pair.rev(work, "HEAD^"), remote);
+    assert_eq!(
+        fs::read_to_string(work.join("base")).unwrap(),
+        "unfinished\n"
+    );
+    assert_eq!(fs::read_to_string(work.join("new")).unwrap(), "untracked\n");
+}
+
+#[test]
+fn pull_rechecks_local_branch_after_external_switch() {
+    let pair = Local::new();
+    let pull = dialog(Action::Pull, "main", "main");
+    pair.git(&pair.work, &["switch", "-c", "other"]);
+    let before = pair.rev(&pair.work, "HEAD");
+    pair.add(&pair.origin, "later");
+    assert!(pair.run(&pull).unwrap_err().contains("branch changed"));
+    assert_eq!(pair.rev(&pair.work, "HEAD"), before);
+}

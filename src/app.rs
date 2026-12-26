@@ -416,6 +416,9 @@ impl Tab {
             self.errors = "Wait for the current Git operation to finish.".into();
             return;
         }
+        if job.open.is_some() {
+            self.errors.clear();
+        }
         self.progress = job.title.clone();
         let target = job.context();
         self.activity.start(
@@ -602,7 +605,18 @@ impl App {
             workspace_queue: VecDeque::new(),
             cfg,
         };
-        if paths.is_empty() && app.cfg.restore {
+        if app
+            .preview
+            .as_ref()
+            .is_some_and(|(_, mode, _)| mode == "clone")
+        {
+            app.blank();
+            let parent = paths.first().cloned().unwrap_or_default();
+            app.dialog = Some(Dialog::clone_in_folder(
+                &parent,
+                "https://github.com/yangchangvu/RedGit.git",
+            ));
+        } else if paths.is_empty() && app.cfg.restore {
             app.restore_workspace()
         } else {
             for p in paths {
@@ -706,6 +720,12 @@ impl App {
                         continue;
                     };
                     tab.pending[i] = false;
+                    if let Ok(value) = res.as_ref()
+                        && let Data::Refs(refs) = value.as_ref()
+                        && let Some(d) = &mut self.dialog
+                    {
+                        d.supply_pending_refs(id, refs);
+                    }
                     match res {
                         Ok(boxed) => match *boxed {
                             Data::Profiles(v) => self.recovered = v,
@@ -998,20 +1018,26 @@ impl App {
             return;
         };
         let tab = &self.tabs[self.active];
-        let ready = (tab.ready || mode == "updates")
+        let ready = (tab.ready || matches!(mode.as_str(), "updates" | "clone" | "welcome"))
             && !self.updater.pending()
             && !tab.pending.iter().any(|b| *b);
         if !self.captured
             && ready
             && self.dialog.is_none()
-            && matches!(mode.as_str(), "pull" | "push")
+            && matches!(
+                mode.as_str(),
+                "pull" | "push" | "fetch" | "branch" | "checkout" | "merge"
+            )
             && start.elapsed() < Duration::from_secs(10)
         {
             self.cmds.push(Cmd::Action(
-                if mode == "pull" {
-                    Action::Pull
-                } else {
-                    Action::Push
+                match mode.as_str() {
+                    "pull" => Action::Pull,
+                    "fetch" => Action::Fetch,
+                    "checkout" => Action::Checkout,
+                    "branch" => Action::Branch,
+                    "merge" => Action::Merge,
+                    _ => Action::Push,
                 },
                 String::new(),
             ));
@@ -1166,7 +1192,15 @@ impl eframe::App for App {
         } else {
             self.windows(ctx)
         }
-        self.dispatch(ctx);
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|(_, mode, _)| matches!(mode.as_str(), "clone" | "welcome"))
+        {
+            self.cmds.clear();
+        } else {
+            self.dispatch(ctx);
+        }
         self.snapshot(ctx);
     }
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

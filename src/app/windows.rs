@@ -74,6 +74,9 @@ impl App {
             ) {
                 self.cmds.push(Cmd::Run(job));
             }
+            if let Some(path) = dialog.take_existing_repository() {
+                self.cmds.push(Cmd::Path(path));
+            }
             if dialog.closed {
                 self.dialog = None;
                 self.dialog_anchor = Rect::NOTHING;
