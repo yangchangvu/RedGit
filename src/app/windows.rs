@@ -55,7 +55,9 @@ fn overlay_close_button(ui: &mut Ui) -> bool {
     let stroke = Stroke::new(1.6, fg);
     paint.line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
     paint.line_segment([c + vec2(r, -r), c + vec2(-r, r)], stroke);
-    response.on_hover_text("Close  ·  Esc").clicked()
+    let clicked = response.clicked();
+    response.on_hover_text("Close  ·  Esc");
+    clicked
 }
 
 fn overlay(
@@ -224,6 +226,9 @@ impl App {
         });
         if close && !self.updater.installing() {
             self.popup = None;
+            if view == Popup::Update {
+                self.updater = super::update::Updater::Idle;
+            }
             if view == Popup::Rebase {
                 ctx.data_mut(|d| {
                     d.remove::<redgit::actions::RebaseEditor>(Id::new("redgit_rebase"))

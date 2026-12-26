@@ -60,6 +60,7 @@ pub struct Dialog {
     note: String,
     choice: usize,
     flags: [bool; 4],
+    dirty_changes: usize,
     focus: bool,
     error: String,
 }
@@ -67,6 +68,14 @@ pub struct Dialog {
 impl Dialog {
     pub fn bind_owner(&mut self, tab_id: usize) {
         self.owner = Some(tab_id);
+    }
+
+    pub fn with_dirty_changes(mut self, count: usize) -> Self {
+        self.dirty_changes = count;
+        if self.action == Action::Checkout && count > 0 {
+            self.flags[1] = true;
+        }
+        self
     }
 
     pub fn set_upstream(&mut self, remote: &str, branch: &str) {
@@ -125,6 +134,7 @@ impl Dialog {
             note: String::new(),
             choice: 0,
             flags,
+            dirty_changes: 0,
             focus: true,
             error: String::new(),
         }
@@ -209,6 +219,19 @@ impl Job {
 
     pub fn discard(paths: Vec<String>) -> Self {
         Self::paths(paths, "Discard changes", &["restore", "--worktree"])
+    }
+
+    pub fn quick_checkout(target: &str, detach: bool) -> Self {
+        let target = target.trim();
+        if target.is_empty() || target.starts_with('-') || target.contains(['\n', '\r', '\0']) {
+            return Self::invalid("Checkout", "Enter a valid branch or commit.");
+        }
+        let step = if detach {
+            Step::cmd(&["switch", "--detach", target])
+        } else {
+            Step::cmd(&["switch", target])
+        };
+        Self::from_step("Checkout", step)
     }
 
     /// Stage only the caller's explicit visible paths before committing the index.

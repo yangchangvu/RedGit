@@ -263,6 +263,9 @@ impl App {
             } else {
                 Dialog::new(action, target, &t.refs.branch, &t.refs.remotes)
             };
+        if action == Action::Checkout {
+            dialog = dialog.with_dirty_changes(t.changes.len());
+        }
         dialog.attach_refs(&t.refs, target.is_empty());
         dialog.bind_owner(t.id);
         self.dialog_anchor = match action {

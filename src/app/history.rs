@@ -347,8 +347,25 @@ impl Tab {
                         }
                     }
                     if double_click(&response, &c.sha) {
-                        self.panel = Panel::Changes;
-                        clicked = Some(c.sha.clone())
+                        clicked = Some(c.sha.clone());
+                        if let Some((target, detach, ambiguous)) =
+                            commit_checkout_target(c, &self.refs.branches)
+                        {
+                            let clean = self.ready
+                                && !self.busy()
+                                && self.op.is_empty()
+                                && self.changes.is_empty()
+                                && self.message.trim().is_empty()
+                                && self.description.trim().is_empty()
+                                && !ambiguous;
+                            if clean {
+                                cmds.push(Cmd::Run(Job::quick_checkout(&target, detach)));
+                            } else {
+                                cmds.push(Cmd::Action(Action::Checkout, target));
+                            }
+                        } else {
+                            self.panel = Panel::Changes;
+                        }
                     }
                     let sha = &c.sha;
                     response.context_menu(|ui| {
@@ -655,5 +672,87 @@ impl Tab {
                 ),
             )
         }
+    }
+}
+
+/// Resolve what double-clicking a commit row should check out:
+/// returns `None` if already at HEAD, otherwise `Some((target, detach, ambiguous))`.
+fn commit_checkout_target(
+    commit: &Commit,
+    local_branches: &[String],
+) -> Option<(String, bool, bool)> {
+    let mut is_head = false;
+    let mut branches = Vec::new();
+    for raw in commit
+        .refs
+        .split(", ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if raw == "HEAD" || raw.starts_with("HEAD -> ") {
+            is_head = true;
+            continue;
+        }
+        if raw.starts_with("tag: ") {
+            continue;
+        }
+        if local_branches.iter().any(|b| b == raw) {
+            branches.push(raw.to_owned());
+        }
+    }
+    if is_head {
+        return None;
+    }
+    match branches.len() {
+        0 => Some((commit.sha.clone(), true, false)),
+        1 => Some((branches.remove(0), false, false)),
+        _ => Some((branches.remove(0), false, true)),
+    }
+}
+
+#[cfg(test)]
+mod checkout_tests {
+    use super::*;
+
+    fn commit(sha: &str, refs: &str) -> Commit {
+        Commit {
+            sha: sha.into(),
+            refs: refs.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn head_commit_does_not_trigger_checkout() {
+        let local = vec!["main".into(), "dev".into()];
+        assert_eq!(
+            commit_checkout_target(&commit("abc1234", "HEAD -> main, origin/main"), &local),
+            None
+        );
+        assert_eq!(
+            commit_checkout_target(&commit("abc1234", "HEAD"), &local),
+            None
+        );
+    }
+
+    #[test]
+    fn old_commit_detaches_and_single_branch_switches() {
+        let local = vec!["main".into(), "feature/ui".into(), "release".into()];
+        assert_eq!(
+            commit_checkout_target(&commit("0123456789abcdef", ""), &local),
+            Some(("0123456789abcdef".into(), true, false))
+        );
+        assert_eq!(
+            commit_checkout_target(&commit("0123456789abcdef", "tag: v0.2.7, origin/main"), &local),
+            Some(("0123456789abcdef".into(), true, false))
+        );
+        assert_eq!(
+            commit_checkout_target(&commit("0123456789abcdef", "feature/ui, origin/feature/ui"), &local),
+            Some(("feature/ui".into(), false, false))
+        );
+        assert_eq!(
+            commit_checkout_target(&commit("0123456789abcdef", "feature/ui, release"), &local),
+            Some(("feature/ui".into(), false, true))
+        );
     }
 }

@@ -192,6 +192,9 @@ fn cleanup_stale_updates(base: &Path, keep: &Path) {
     }
 }
 
+#[cfg(windows)]
+const UPDATER_CREATION_FLAGS: u32 = 0x08000000 | 0x00000200; // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+
 fn install(offer: &Offer) -> Result<(), String> {
     if offer.asset.name != MSI || !installed() {
         return Err("Use the portable package for this installation.".into());
@@ -231,8 +234,8 @@ fn install(offer: &Offer) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW | DETACHED_PROCESS so the helper outlives RedGit cleanly.
-        cmd.creation_flags(0x08000000 | 0x00000008);
+        // Never combine CREATE_NO_WINDOW with DETACHED_PROCESS: powershell.exe exits without running the script.
+        cmd.creation_flags(UPDATER_CREATION_FLAGS);
     }
     cmd.args([
         "-NoProfile",
@@ -345,8 +348,19 @@ impl Updater {
                     if drafts {
                         ui.label("Save your commit drafts before installing.");
                     }
+                    ui.add_space(4.);
+                    let btn = Button::new(
+                        RichText::new("Download, close and install")
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(rgb(0x1566c0))
+                    .stroke(Stroke::NONE)
+                    .corner_radius(6)
+                    .min_size(vec2(198., 30.));
                     if ui
-                        .add_enabled(!busy && !drafts, Button::new("Download, close and install"))
+                        .add_enabled(!busy && !drafts, btn)
+                        .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                     {
                         let next = offer.clone();
@@ -364,7 +378,11 @@ impl Updater {
             }
             Self::Failed(s) => {
                 ui.colored_label(ui.visuals().error_fg_color, s.as_str());
-                if ui.button("Retry").clicked() {
+                if ui
+                    .button("Retry")
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                {
                     self.check(ui.ctx())
                 }
             }
@@ -439,5 +457,37 @@ mod tests {
         assert!(script.contains("/qb! /norestart"));
         assert!(script.contains("O''Test"));
         assert!(script.contains("Start-Process -FilePath $app"));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn updater_creation_flags_actually_run_powershell() {
+        use std::os::windows::process::CommandExt;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("redgit-ps-test-{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("ok.txt");
+        let script = dir.join("run.ps1");
+        fs::write(&script, format!("Set-Content -LiteralPath {} -Value 'ok'", ps_quote(&marker))).unwrap();
+        let ps = system("WindowsPowerShell\\v1.0\\powershell.exe").unwrap();
+        let status = Command::new(ps)
+            .creation_flags(UPDATER_CREATION_FLAGS)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(&script)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(marker.is_file(), "PowerShell helper did not execute with UPDATER_CREATION_FLAGS");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

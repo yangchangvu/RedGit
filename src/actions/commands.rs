@@ -190,12 +190,24 @@ impl Dialog {
                 let tracking = revision
                     .split_once('/')
                     .is_some_and(|(remote, _)| self.remotes.iter().any(|r| r == remote));
-                if a {
+                let switch = if a {
                     cmd(&["switch", "--detach", revision])
                 } else if tracking {
                     cmd(&["switch", "--track", revision])
                 } else {
                     cmd(&["switch", revision])
+                };
+                if b {
+                    more.push(switch);
+                    cmd(&[
+                        "stash",
+                        "push",
+                        "--include-untracked",
+                        "-m",
+                        "RedGit auto-stash before checkout",
+                    ])
+                } else {
+                    switch
                 }
             }
             RenameBranch => cmd(&["branch", "-m", target()?, branch()?]),
@@ -425,7 +437,8 @@ impl Dialog {
         };
         let mut job = Job::from_step(title, step);
         job.steps.extend(more);
-        job.restore_stash = self.action == Stash && self.choice == 2;
+        job.restore_stash =
+            (self.action == Stash && self.choice == 2) || (self.action == Checkout && self.flags[1]);
         if self.action == Pull {
             job.expected_branch =
                 Some(network_branch(&self.branch, "checked-out branch")?.to_owned());

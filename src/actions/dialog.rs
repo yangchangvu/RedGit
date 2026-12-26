@@ -111,7 +111,9 @@ fn dialog_close_button(ui: &mut Ui) -> bool {
     let stroke = Stroke::new(1.6, fg);
     paint.line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
     paint.line_segment([c + vec2(r, -r), c + vec2(-r, r)], stroke);
-    response.on_hover_text("Close  ·  Esc").clicked()
+    let clicked = response.clicked();
+    response.on_hover_text("Close  ·  Esc");
+    clicked
 }
 
 fn warning(ui: &mut Ui, msg: &str) {
@@ -281,7 +283,7 @@ impl Exit {
 
 fn header_icon(ui: &mut Ui, action: Action) {
     use Action::*;
-    if !matches!(action, Fetch | Pull | Push | Stash | Branch | Clone) {
+    if !matches!(action, Fetch | Pull | Push | Stash | Branch | Clone | Checkout) {
         return;
     }
     let (r, _) = ui.allocate_exact_size(vec2(30., 30.), egui::Sense::hover());
@@ -294,7 +296,7 @@ fn header_icon(ui: &mut Ui, action: Action) {
         p.line_segment([pt(x, y), pt(v, w)], stroke);
     };
     match action {
-        Branch => {
+        Branch | Checkout => {
             line(-5., -5., -5., 5.);
             line(-5., 3., 5., -2.);
             line(5., -2., 5., -5.);
@@ -416,7 +418,7 @@ impl Dialog {
                 }
                 let width = match self.action {
                     Action::Clone => 494_f32,
-                    Action::Push | Action::Fetch | Action::Pull => 464.,
+                    Action::Push | Action::Fetch | Action::Pull | Action::Checkout => 464.,
                     _ => 420.,
                 };
                 ui.set_width(width.min((screen.width() - 72.).max(235.)));
@@ -706,7 +708,49 @@ impl Dialog {
             }
             Checkout => {
                 self.revision_field(ui, "Branch or revision");
+                let target = self.target.trim();
+                if !target.is_empty() {
+                    let short = if matches!(target.len(), 40 | 64)
+                        && target.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        &target[..target.len().min(8)]
+                    } else {
+                        target
+                    };
+                    let summary = if self.flags[0] {
+                        format!("Checkout detached HEAD at {short}")
+                    } else {
+                        format!("Checkout {short}")
+                    };
+                    let dark = ui.visuals().dark_mode;
+                    let fill = if dark {
+                        Color32::from_rgb(30, 52, 78)
+                    } else {
+                        Color32::from_rgb(232, 243, 254)
+                    };
+                    egui::Frame::NONE
+                        .fill(fill)
+                        .corner_radius(6)
+                        .inner_margin(egui::Margin::symmetric(10, 7))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.colored_label(ui.visuals().hyperlink_color, summary);
+                        });
+                }
+                if self.dirty_changes > 0 {
+                    warning(
+                        ui,
+                        &format!(
+                            "Working tree has {} uncommitted change(s). Stash automatically to avoid checkout conflicts.",
+                            self.dirty_changes
+                        ),
+                    );
+                }
                 ui.checkbox(&mut self.flags[0], "Detach HEAD at this revision");
+                ui.checkbox(
+                    &mut self.flags[1],
+                    "Stash and restore local changes automatically",
+                );
             }
             RenameBranch => {
                 ui.label(format!("Rename  {}", self.target));
