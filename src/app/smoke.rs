@@ -9,10 +9,13 @@ fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
     };
     let painted = ctx.run(input, |ctx| {
         app.receive(ctx);
-        app.shortcuts(ctx);
+        if app.dialog.is_none() {
+            app.shortcuts(ctx);
+        }
         CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| app.content(ui, ui.max_rect()));
+        app.windows(ctx);
         app.dispatch(ctx);
     });
     assert!(
@@ -219,6 +222,97 @@ fn desktop_mouse_git_and_cache() {
         app.active,
         app.popup.is_some(),
         app.dialog.is_some()
+    );
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn push_from_toolbar_to_progress_uses_local_remote() {
+    let root = std::env::temp_dir().join(format!(
+        "redgit-toolbar-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new(redgit::read_git_exe())
+            .current_dir(&root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("none"))
+            .args([
+                "-c",
+                "user.name=UI Test",
+                "-c",
+                "user.email=ui@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?} {:?} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main", "local"]);
+    git(&["init", "-q", "--bare", "-b", "main", "remote.git"]);
+    git(&["-C", "local", "config", "core.hooksPath", ".git/hooks"]);
+    git(&["-C", "local", "commit", "--allow-empty", "-m", "Preview"]);
+    git(&["-C", "local", "remote", "add", "origin", "../remote.git"]);
+    fs::create_dir_all(root.join("local/.git/hooks")).unwrap();
+    fs::write(
+        root.join("local/.git/hooks/pre-push"),
+        "#!/bin/sh\necho 'Checking files:  34% (34/100)' >&2\nsleep 1\n",
+    )
+    .unwrap();
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![root.join("local")], None);
+    until(&mut app, &ctx, |t| {
+        t.ready && !t.pending[2] && t.detail.is_some()
+    });
+    let button = app.toolbar_buttons[2];
+    click(&mut app, &ctx, button.center().x, button.center().y);
+    assert!(app.dialog.is_some());
+    assert_eq!(app.dialog_anchor, button);
+    for _ in 0..14 {
+        frame(&mut app, &ctx, vec![])
+    }
+    frame(
+        &mut app,
+        &ctx,
+        vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert!(app.dialog.is_none() && app.tabs[0].busy());
+    until(&mut app, &ctx, |t| t.progress.contains("34%"));
+    let slot = app.progress_rect.center();
+    click(&mut app, &ctx, slot.x, slot.y);
+    assert!(app.tabs[0].busy());
+    until(&mut app, &ctx, |t| !t.busy());
+    assert_eq!(app.tabs[0].log.len(), 1);
+    assert!(
+        app.tabs[0].log[0].contains("Done"),
+        "{}",
+        app.tabs[0].log[0]
+    );
+    assert_eq!(
+        git(&["-C", "local", "rev-parse", "HEAD"]),
+        git(&["-C", "remote.git", "rev-parse", "HEAD"])
     );
     drop(app);
     fs::remove_dir_all(root).unwrap();

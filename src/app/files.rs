@@ -2,6 +2,72 @@
 //! index and, for a folder, its byte prefix. Paths stay owned by the snapshot.
 use super::*;
 
+/// Use one icon column and retain space for long asset names on narrow panes.
+pub(super) fn tree_origin(row: Rect, depth: usize) -> f32 {
+    let step = ((row.width() - 125.) / 11.).clamp(7., 14.).floor();
+    let indent = (step * depth as f32).min((row.width() - 155.).max(0.));
+    row.left() + 11. + indent
+}
+
+pub(super) fn tree_name(ui: &Ui, row: Rect, origin: f32, label: &str, fg: Color32) -> bool {
+    let start = origin + 30.;
+    let width = (row.right() - start - 7.).max(1.);
+    let layout = |value: &str, space: f32| {
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(value.into(), FontId::proportional(13.), fg);
+        job.wrap.max_width = space;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        ui.painter().layout_job(job)
+    };
+    let mut title = layout(label, width);
+    let truncated = title.elided;
+    // Preserve distinguishing suffixes and file extensions, e.g. sprite_00026.png.
+    if truncated && width >= 85. {
+        let suffix_start = label
+            .char_indices()
+            .rev()
+            .nth((width / 16.).clamp(4., 14.) as usize - 1)
+            .map(|(i, _)| i);
+        if let Some(i) = suffix_start
+            && i > 0
+        {
+            let suffix = layout(&label[i..], width);
+            let room = width - suffix.size().x;
+            if room >= 36. && !suffix.elided {
+                title = layout(&label[..i], room);
+                let x = start + title.size().x;
+                ui.painter()
+                    .galley(pos2(x, row.center().y - suffix.size().y / 2.), suffix, fg);
+            }
+        }
+    }
+    ui.painter()
+        .galley(pos2(start, row.center().y - title.size().y / 2.), title, fg);
+    truncated
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) enum FolderClick {
+    None,
+    Select,
+    Toggle,
+}
+pub(super) fn folder_click(r: &Response, chevron: f32, dir: &str, mods: Modifiers) -> FolderClick {
+    if !r.clicked() {
+        return FolderClick::None;
+    }
+    let on_arrow = r
+        .interact_pointer_pos()
+        .is_some_and(|pos| (pos.x - chevron).abs() <= 9.);
+    let twice = double_click(r, ("dir", dir, on_arrow, mods.is_none()));
+    if on_arrow || (twice && mods.is_none()) {
+        FolderClick::Toggle
+    } else {
+        FolderClick::Select
+    }
+}
+
 #[derive(Default)]
 pub(super) struct List {
     key: Option<(u64, u64, bool, usize)>,
@@ -9,6 +75,8 @@ pub(super) struct List {
     flat: bool,
     rows: Vec<Row>,
     closed: BTreeSet<String>,
+    filtered_closed: BTreeSet<String>,
+    selected_dir: Option<String>,
     count: usize,
     text_find: String,
     hit: usize,
@@ -31,6 +99,10 @@ impl List {
     ) {
         if self.key == Some(key) && self.query == query {
             return;
+        }
+        if self.key.is_some_and(|last| last != key) || self.query != query || self.flat {
+            self.selected_dir = None;
+            self.filtered_closed.clear();
         }
         self.key = Some(key);
         query.clone_into(&mut self.query);
@@ -62,7 +134,7 @@ impl List {
                             prefix: end,
                         });
                     }
-                    if filter.is_empty() && self.closed.contains(dir) {
+                    if self.folded(dir) {
                         hidden = dir;
                         break;
                     }
@@ -81,9 +153,21 @@ impl List {
         }
     }
 
+    fn folded(&self, dir: &str) -> bool {
+        if self.query.is_empty() {
+            self.closed.contains(dir)
+        } else {
+            self.filtered_closed.contains(dir)
+        }
+    }
     fn toggle(&mut self, dir: &str) {
-        if !self.closed.remove(dir) {
-            self.closed.insert(dir.to_owned());
+        let closed = if self.query.is_empty() {
+            &mut self.closed
+        } else {
+            &mut self.filtered_closed
+        };
+        if !closed.remove(dir) {
+            closed.insert(dir.to_owned());
         }
         self.key = None;
     }
@@ -142,6 +226,7 @@ impl Tab {
         let list = &mut self.detail_list;
         let mut next = None;
         let mut fold = None;
+        let mut select_dir = None;
         ui.painter().rect_filled(left, 0, p.soft);
         ui.painter()
             .hline(left.x_range(), head.bottom(), (1., p.line));
@@ -255,38 +340,41 @@ impl Tab {
                         name.rsplit('/').next().unwrap_or(name)
                     };
                     let (rect, _) = ui.allocate_exact_size(vec2(body.width(), 24.), Sense::hover());
-                    let selected = !folder && active == Some(full);
-                    let resp = hit(ui, rect, ("file_row", row), p, false);
-                    if selected {
-                        ui.painter()
-                            .rect_filled(rect, 0, p.active.gamma_multiply(0.7));
-                    }
-                    let base = rect.left()
-                        + 6.
-                        + (15. * item.depth as f32).min((body.width() - 93.).max(0.));
+                    let selected = if folder {
+                        active.is_none() && list.selected_dir.as_deref() == Some(name)
+                    } else {
+                        active == Some(full)
+                    };
+                    let resp = hit(ui, rect, ("file_row", name, folder), p, selected);
+                    let origin = tree_origin(rect, item.depth);
                     let y = rect.center().y;
                     if folder {
                         let dir = &full[..=item.prefix];
-                        let closed = self.detail_filter.is_empty() && list.closed.contains(dir);
+                        let closed = list.folded(dir);
                         icon(
                             ui,
-                            pos2(base + 5., y),
+                            pos2(origin, y),
                             if closed { "\u{e76c}" } else { "\u{e70d}" },
                             10.,
                             p.muted,
                         );
                         icon(
                             ui,
-                            pos2(base + 23., y),
+                            pos2(origin + 17., y),
                             if closed { "\u{e8b7}" } else { "\u{e838}" },
                             14.,
-                            p.muted,
+                            p.gold,
                         );
-                        if resp.clicked() && self.detail_filter.is_empty() {
-                            fold = Some(dir.to_owned());
+                        match folder_click(&resp, origin, dir, ui.input(|i| i.modifiers)) {
+                            FolderClick::Select => select_dir = Some(name.to_owned()),
+                            FolderClick::Toggle => fold = Some(dir.to_owned()),
+                            FolderClick::None if resp.secondary_clicked() => {
+                                select_dir = Some(name.to_owned())
+                            }
+                            _ => {}
                         }
                     } else {
-                        let center = pos2(base + 16., y);
+                        let center = pos2(origin + 17., y);
                         if is_tree {
                             icon(ui, center, "\u{e8a5}", 13., p.muted);
                         } else {
@@ -298,40 +386,17 @@ impl Tab {
                                 _ => p.blue,
                             };
                             ui.painter().rect_filled(
-                                Rect::from_center_size(center, vec2(14., 14.)),
-                                2,
-                                color,
+                                Rect::from_center_size(center, vec2(16., 16.)),
+                                3,
+                                color.gamma_multiply(0.17),
                             );
-                            text(
-                                ui,
-                                center,
-                                Align2::CENTER_CENTER,
-                                &status.to_string(),
-                                10.5,
-                                Color32::WHITE,
-                            );
+                            initial(ui, center, &status.to_string(), 11., color);
                         }
                         if resp.clicked() {
                             request = Some(item.index);
                         }
                     }
-                    let start = base + if folder { 36. } else { 29. };
-                    let bounds = box_at(start, rect.top(), rect.right() - start - 8., 24.);
-                    let mut job = egui::text::LayoutJob::simple_singleline(
-                        label.to_owned(),
-                        FontId::proportional(13.),
-                        p.text,
-                    );
-                    job.wrap.max_width = bounds.width();
-                    job.wrap.max_rows = 1;
-                    job.wrap.break_anywhere = true;
-                    let rendered = ui.painter().layout_job(job);
-                    let truncated = rendered.elided;
-                    ui.painter().galley(
-                        bounds.left_center() - vec2(0., rendered.size().y / 2.),
-                        rendered,
-                        p.text,
-                    );
+                    let truncated = tree_name(ui, rect, origin, label, p.text);
                     resp.context_menu(|ui| {
                         if !folder {
                             if ui.button("File history").clicked() {
@@ -385,6 +450,7 @@ impl Tab {
             p.muted,
         );
         if let Some(i) = request {
+            list.selected_dir = None;
             next = Some(if is_tree {
                 File {
                     mode: "tree".into(),
@@ -403,6 +469,10 @@ impl Tab {
                     &changes[i],
                 )
             });
+        }
+        if let Some(dir) = select_dir {
+            list.selected_dir = Some(dir);
+            self.clear_file();
         }
         if let Some(file) = next {
             self.show_file(pool, file);
@@ -483,7 +553,16 @@ impl Tab {
                 if area.height() > 80. {
                     icon(ui, center - vec2(0., 11.), "\u{e8a5}", 32., p.muted);
                 }
-                let label = if self.panel == Panel::Tree && self.page != Page::Local {
+                let selection;
+                let label = if self.page == Page::Local && !self.selected.is_empty() {
+                    let count = self.selected.len();
+                    selection = format!(
+                        "{} {} selected",
+                        count,
+                        if count == 1 { "file" } else { "files" }
+                    );
+                    selection.as_str()
+                } else if self.panel == Panel::Tree && self.page != Page::Local {
                     "Select a file to view its contents"
                 } else {
                     "Select a file to view changes"
@@ -717,6 +796,83 @@ impl List {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changes_and_snapshot_folders_select_without_expanding() {
+        for panel in [Panel::Changes, Panel::Tree] {
+            let ctx = Context::default();
+            crate::style::fonts(&ctx);
+            let pool = Pool::new(ctx.clone());
+            let mut cfg = Config {
+                detail_width: 156.,
+                ..Default::default()
+            };
+            let path = "assets/Game_08_HeyMonster_Audio_UI/ui_2d/effects_vfx/common/yanhuo_00026/yanhuo_00026.png";
+            let mut tab = Tab {
+                panel,
+                sha: "test".into(),
+                tree: vec![path.into()],
+                detail: Some(Arc::new(Detail {
+                    changes: vec![Change {
+                        path: path.into(),
+                        index: 'D',
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            let mut frame = |tab: &mut Tab, events: Vec<Event>| {
+                let screen = box_at(0., 0., 440., 300.);
+                let mut cmds = Vec::new();
+                let _ = ctx.run(
+                    RawInput {
+                        events,
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                            tab.detail_files(
+                                ui,
+                                screen,
+                                Palette::new(false),
+                                &pool,
+                                &mut cfg,
+                                &mut cmds,
+                            );
+                        });
+                    },
+                );
+                assert!(cmds.is_empty());
+            };
+            frame(&mut tab, vec![]);
+            let mut click = |tab: &mut Tab, x: f32| {
+                let pos = pos2(x, 44.);
+                frame(tab, vec![Event::PointerMoved(pos)]);
+                for pressed in [true, false] {
+                    frame(
+                        tab,
+                        vec![Event::PointerButton {
+                            pos,
+                            pressed,
+                            button: PointerButton::Primary,
+                            modifiers: Modifiers::NONE,
+                        }],
+                    );
+                }
+                frame(tab, vec![]);
+            };
+            click(&mut tab, 70.);
+            assert_eq!(tab.detail_list.selected_dir.as_deref(), Some("assets"));
+            assert_eq!(tab.detail_list.rows.len(), 7);
+            click(&mut tab, 70.);
+            assert_eq!(tab.detail_list.rows.len(), 1);
+            click(&mut tab, 11.);
+            assert_eq!(tab.detail_list.rows.len(), 7);
+            assert_eq!(tab.detail_list.selected_dir.as_deref(), Some("assets"));
+            assert!(tab.file.is_none());
+        }
+    }
     #[test]
     fn tree_folding_and_incremental_filter() {
         let files = [

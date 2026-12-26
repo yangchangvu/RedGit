@@ -1,5 +1,12 @@
 use super::*;
-use egui::{Color32, RichText, Ui};
+use egui::{
+    Color32, Context, Id, LayerId, Order, Pos2, Rect, RichText, Shape, Stroke, Ui,
+    emath::TSTransform,
+    epaint::{ClippedShape, shape_transform},
+    layers::ShapeIdx,
+    vec2,
+};
+use std::sync::Arc;
 
 fn field(ui: &mut Ui, label: &str, text: &mut String, focus: &mut bool) {
     ui.label(label);
@@ -42,6 +49,7 @@ fn choices(ui: &mut Ui, label: &str, choice: &mut usize, options: &[&str]) {
     ui.label(label);
     egui::ComboBox::from_id_salt(label)
         .width(ui.available_width())
+        .truncate()
         .selected_text(options[*choice])
         .show_ui(ui, |ui| {
             for (i, option) in options.iter().enumerate() {
@@ -54,33 +62,291 @@ fn warning(ui: &mut Ui, msg: &str) {
     ui.colored_label(ui.visuals().warn_fg_color, msg);
 }
 
+const OPEN_SECONDS: f64 = 0.165;
+const SUBMIT_SECONDS: f64 = 0.210;
+const CANCEL_SECONDS: f64 = 0.128;
+
+fn exit_id() -> Id {
+    Id::new("redgit_git_dialog_exit")
+}
+
+fn now(ctx: &Context) -> f64 {
+    ctx.input(|i| i.time)
+}
+fn phase(elapsed: f64, duration: f64) -> f32 {
+    (elapsed / duration).clamp(0., 1.) as f32
+}
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+fn veil(t: f32) -> Color32 {
+    Color32::from_black_alpha((62. * t).round() as u8)
+}
+
+#[derive(Clone, Copy)]
+struct Pose {
+    center: Pos2,
+    scale: f32,
+    alpha: f32,
+}
+
+impl Pose {
+    fn dock(card: Rect, dock: Rect) -> Self {
+        if dock.is_finite() && dock.is_positive() {
+            let scale = (dock.width() / card.width())
+                .min(dock.height() / card.height())
+                .clamp(0.065, 0.38);
+            Self {
+                center: dock.center(),
+                scale,
+                alpha: 0.,
+            }
+        } else {
+            Self {
+                center: card.center() - vec2(0., 12.),
+                scale: 0.95,
+                alpha: 0.,
+            }
+        }
+    }
+
+    fn opening(card: Rect, dock: Rect, t: f32) -> Self {
+        let source = Self::dock(card, dock);
+        let ease = 1. - (1. - t).powi(3);
+        Self {
+            center: source.center.lerp(card.center(), ease),
+            scale: mix(source.scale, 1., ease),
+            alpha: smooth(t / 0.58),
+        }
+    }
+
+    fn transform(self, card: Rect, shape: &mut ClippedShape) {
+        let offset = self.center.to_vec2() - card.center().to_vec2() * self.scale;
+        shape.transform(TSTransform::new(offset, self.scale));
+        let alpha = self.alpha;
+        if alpha < 1. {
+            if let Shape::Text(text) = &mut shape.shape {
+                text.opacity_factor *= alpha;
+            } else {
+                shape_transform::adjust_colors(&mut shape.shape, move |c| {
+                    if *c != Color32::PLACEHOLDER {
+                        *c = c.gamma_multiply(alpha);
+                    }
+                });
+            }
+        }
+    }
+}
+
+// This is a paint-only copy. It has no widgets, keyboard focus or Git job.
+// The modal and its command are released on the actual click frame.
+struct Exit {
+    owner: usize,
+    start: f64,
+    card: Rect,
+    from: Pose,
+    target: Rect,
+    submitted: bool,
+    shapes: Vec<ClippedShape>,
+}
+impl Exit {
+    fn paint(&self, ctx: &Context, progress: Rect) -> bool {
+        let duration = if self.submitted {
+            SUBMIT_SECONDS
+        } else {
+            CANCEL_SECONDS
+        };
+        let t = phase(now(ctx) - self.start, duration);
+        if t >= 1. {
+            return false;
+        }
+        let dock = if self.submitted && progress.is_finite() && progress.is_positive() {
+            progress
+        } else {
+            self.target
+        };
+        let dest = Pose::dock(self.card, dock);
+        let travel = if self.submitted {
+            smooth(t)
+        } else {
+            1. - (1. - t).powi(2)
+        };
+        let pose = Pose {
+            center: self.from.center.lerp(dest.center, travel),
+            scale: mix(self.from.scale, dest.scale, travel),
+            alpha: self.from.alpha * (1. - smooth((t - 0.25) / 0.75)),
+        };
+        let screen = ctx.content_rect();
+        let layer = LayerId::new(Order::Foreground, exit_id());
+        ctx.graphics_mut(|layers| {
+            let list = layers.entry(layer);
+            list.add(
+                screen,
+                Shape::rect_filled(screen, 0, veil(self.from.alpha * (1. - smooth(t * 1.55)))),
+            );
+            for mut part in self.shapes.iter().cloned() {
+                pose.transform(self.card, &mut part);
+                list.add(part.clip_rect.intersect(screen), part.shape);
+            }
+        });
+        ctx.request_repaint();
+        true
+    }
+}
+
+fn header_icon(ui: &mut Ui, action: Action) {
+    use Action::*;
+    if !matches!(action, Fetch | Pull | Push | Stash | Branch | Clone) {
+        return;
+    }
+    let (r, _) = ui.allocate_exact_size(vec2(30., 30.), egui::Sense::hover());
+    let color = ui.visuals().hyperlink_color;
+    let p = ui.painter();
+    p.rect_filled(r, 7, color.gamma_multiply(0.12));
+    let pt = |x: f32, y: f32| r.center() + vec2(x, y);
+    let stroke = Stroke::new(1.65_f32, color);
+    let line = |x, y, v, w| {
+        p.line_segment([pt(x, y), pt(v, w)], stroke);
+    };
+    match action {
+        Branch => {
+            line(-5., -5., -5., 5.);
+            line(-5., 3., 5., -2.);
+            line(5., -2., 5., -5.);
+            for (x, y) in [(-5., -6.), (-5., 6.), (5., -6.)] {
+                p.circle_stroke(pt(x, y), 2., stroke);
+            }
+        }
+        Stash => {
+            p.add(Shape::closed_line(
+                vec![pt(-8., -3.), pt(0., -7.), pt(8., -3.), pt(0., 1.)],
+                stroke,
+            ));
+            for y in [1., 5.] {
+                line(-8., y, 0., y + 4.);
+                line(0., y + 4., 8., y);
+            }
+        }
+        _ => {
+            let dir = if action == Push { -1. } else { 1. };
+            line(0., -8. * dir, 0., 3. * dir);
+            line(-4., -dir, 0., 3. * dir);
+            line(4., -dir, 0., 3. * dir);
+            line(-7., 3. * dir, -7., 7. * dir);
+            line(7., 3. * dir, 7., 7. * dir);
+            line(-7., 7. * dir, 7., 7. * dir);
+        }
+    }
+}
+
 impl Dialog {
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<Job> {
-        let mut submit = false;
-        let first = self.focus;
+    pub fn show(&mut self, ctx: &Context) -> Option<Job> {
+        self.show_at(
+            ctx,
+            self.owner.unwrap_or_default(),
+            Rect::NOTHING,
+            Rect::NOTHING,
+            false,
+        )
+    }
+
+    pub fn paint_exit(ctx: &Context, owner: usize, progress: Rect, enabled: bool) {
+        let Some(exit) = ctx.data(|data| data.get_temp::<Arc<Exit>>(exit_id())) else {
+            return;
+        };
+        if !enabled || exit.owner != owner || !exit.paint(ctx, progress) {
+            ctx.data_mut(|data| data.remove::<Arc<Exit>>(exit_id()));
+        }
+    }
+
+    pub fn show_at(
+        &mut self,
+        ctx: &Context,
+        owner: usize,
+        anchor: Rect,
+        progress: Rect,
+        motion: bool,
+    ) -> Option<Job> {
+        if self.closed || *self.owner.get_or_insert(owner) != owner {
+            self.closed = true;
+            return None;
+        }
+        let time = now(ctx);
+        let first = self.entered.is_none();
+        let start = *self.entered.get_or_insert(time);
+        let t = if motion {
+            phase(time - start, OPEN_SECONDS)
+        } else {
+            1.
+        };
+        let screen = ctx.content_rect();
         let label = self.action.label();
-        let modal = egui::Modal::new(egui::Id::new(("redgit_action", label)))
-            .backdrop_color(Color32::from_black_alpha(72))
+        let id = Id::new(("redgit_git_dialog", label, owner));
+        let area = egui::Modal::default_area(id).fade_in(false);
+        let layer = area.layer();
+        // Reserve an untransformed scrim below the live window contents.
+        let painter = ctx.layer_painter(layer);
+        let scrim = painter.add(Shape::Noop);
+        let mut submit = false;
+        let mut sizing = false;
+        let mut focus = self.focus;
+        let popup_open = egui::Popup::is_any_open(ctx);
+        let (enter, escape, click_while_moving) = ctx.input(|i| {
+            let enter = i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Enter, pressed:true, repeat:false, modifiers, ..
+                    } if modifiers.is_none()
+                )
+            });
+            let moving = t < 0.75 && (i.pointer.any_down() || i.pointer.any_released());
+            (enter, i.key_pressed(egui::Key::Escape), moving)
+        });
+        let modal = egui::Modal::new(id)
+            .area(area)
+            .backdrop_color(Color32::TRANSPARENT)
             .frame(
                 egui::Frame::popup(&ctx.style())
-                    .inner_margin(18)
-                    .corner_radius(8),
+                    .inner_margin(20)
+                    .corner_radius(11),
             )
             .show(ctx, |ui| {
-                ui.set_width(388.0_f32.min((ctx.content_rect().width() - 60.).max(235.)));
-                ui.spacing_mut().item_spacing = egui::vec2(8., 6.);
-                ui.spacing_mut().button_padding = egui::vec2(10., 5.);
+                sizing = ui.is_sizing_pass();
+                if click_while_moving && !sizing {
+                    // Ignore a pointer event against the final layout before the
+                    // card has arrived. Keyboard input can still submit early.
+                    ui.disable();
+                    ui.set_opacity(1.);
+                }
+                ui.set_width(400_f32.min((screen.width() - 72.).max(235.)));
+                ui.spacing_mut().item_spacing = vec2(9., 7.);
+                ui.spacing_mut().button_padding = vec2(11., 5.);
+                ui.spacing_mut().interact_size.y = 25.;
                 ui.horizontal(|ui| {
-                    ui.heading(label);
+                    header_icon(ui, self.action);
+                    ui.label(RichText::new(label).strong().size(18.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("×").clicked() {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("×").size(19.))
+                                    .frame(false)
+                                    .min_size(vec2(26., 26.)),
+                            )
+                            .on_hover_text("Close  ·  Esc")
+                            .clicked()
+                        {
                             self.closed = true;
                         }
                     });
                 });
-                ui.separator();
+                ui.add_space(3.);
                 egui::ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 180.).max(100.))
+                    .max_height((screen.height() - 208.).max(90.))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         self.form(ui);
@@ -88,44 +354,102 @@ impl Dialog {
                             ui.colored_label(ui.visuals().error_fg_color, &self.error);
                         }
                     });
-                ui.add_space(4.);
+                ui.add_space(5.);
+                ui.separator();
+                ui.add_space(2.);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let color = if self.destructive() {
-                        Color32::from_rgb(183, 48, 50)
+                    let primary = if self.destructive() {
+                        Color32::from_rgb(181, 48, 54)
                     } else {
-                        Color32::from_rgb(24, 105, 188)
+                        Color32::from_rgb(21, 102, 192)
                     };
                     let button =
-                        egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(color);
-                    submit = ui.add(button.min_size(egui::vec2(85., 26.))).clicked();
-                    if ui.button("Cancel").clicked() {
+                        egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
+                            .fill(primary)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(5)
+                            .min_size(vec2(90., 31.));
+                    submit = ui.add(button).clicked();
+                    if ui
+                        .add(
+                            egui::Button::new("Cancel")
+                                .min_size(vec2(88., 31.))
+                                .corner_radius(5),
+                        )
+                        .clicked()
+                    {
                         self.closed = true;
                     }
                 });
+                if !sizing && !click_while_moving {
+                    focus = false;
+                }
             });
-        self.focus = false;
-        if modal.should_close() {
+        self.focus = focus;
+        if (!popup_open && escape) || (!click_while_moving && modal.should_close()) {
             self.closed = true;
         }
         if !first
             && modal.is_top_modal
-            && !modal.any_popup_open
+            && !popup_open
             && !egui::Popup::is_any_open(ctx)
             && !self.destructive()
-            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+            && enter
         {
             submit = true;
         }
+        let mut job = None;
         if submit && !self.closed {
             match self.build() {
-                Ok(job) => {
+                Ok(value) => {
                     self.closed = true;
-                    return Some(job);
+                    job = Some(value);
                 }
-                Err(e) => self.error = e,
+                Err(error) => {
+                    self.error = error;
+                    self.focus = true;
+                    ctx.request_repaint();
+                }
             }
         }
-        None
+        if sizing {
+            ctx.request_repaint();
+            return job;
+        }
+        let card = modal.response.rect;
+        let pose = Pose::opening(card, anchor, t);
+        painter.set(
+            scrim,
+            Shape::rect_filled(screen, 0, veil(if motion { smooth(t * 1.45) } else { 1. })),
+        );
+        if motion && (self.closed || t < 1.) {
+            let exit = ctx.graphics_mut(|layers| {
+                let list = layers.entry(layer);
+                let begin = scrim.0 + 1;
+                let snapshot = self.closed.then(|| {
+                    Arc::new(Exit {
+                        owner,
+                        start: time,
+                        from: pose,
+                        card,
+                        submitted: job.is_some(),
+                        target: if job.is_some() { progress } else { anchor },
+                        shapes: list.all_entries().skip(begin).cloned().collect(),
+                    })
+                });
+                if t < 1. {
+                    for i in begin..list.next_idx().0 {
+                        list.mutate_shape(ShapeIdx(i), |entry| pose.transform(card, entry));
+                    }
+                }
+                snapshot
+            });
+            if let Some(snapshot) = exit {
+                ctx.data_mut(|d| d.insert_temp(exit_id(), snapshot));
+            }
+            ctx.request_repaint();
+        }
+        job
     }
 
     fn destructive(&self) -> bool {
@@ -158,12 +482,53 @@ impl Dialog {
         ui.label("Remote");
         egui::ComboBox::from_id_salt("git-remote")
             .width(ui.available_width())
+            .truncate()
             .selected_text(&self.remote)
             .show_ui(ui, |ui| {
                 for remote in &self.remotes {
                     ui.selectable_value(&mut self.remote, remote.clone(), remote);
                 }
             });
+    }
+
+    fn remote_branch(&mut self, ui: &mut Ui, push: bool) {
+        let destination = if push {
+            "Destination branch"
+        } else {
+            "Remote branch"
+        };
+        ui.horizontal(|ui| {
+            ui.weak(if push {
+                "Push from"
+            } else {
+                "Update local branch"
+            });
+            let branch = if self.branch.is_empty() {
+                "HEAD"
+            } else {
+                &self.branch
+            };
+            ui.add(
+                egui::Label::new(RichText::new(branch).color(ui.visuals().hyperlink_color))
+                    .truncate(),
+            )
+            .on_hover_text(branch);
+        });
+        if ui.available_width() < 345. || self.remotes.is_empty() {
+            self.pick_remote(ui);
+            field(ui, destination, &mut self.target, &mut self.focus);
+        } else {
+            ui.columns(2, |columns| {
+                self.pick_remote(&mut columns[0]);
+                field(
+                    &mut columns[1],
+                    destination,
+                    &mut self.target,
+                    &mut self.focus,
+                );
+            });
+        }
+        ui.add_space(2.);
     }
 
     fn form(&mut self, ui: &mut Ui) {
@@ -204,9 +569,7 @@ impl Dialog {
                 ui.checkbox(&mut self.flags[2], "Force fetch");
             }
             Pull => {
-                ui.label(format!("Update local branch  {}", self.branch));
-                self.pick_remote(ui);
-                field(ui, "Remote branch", &mut self.target, &mut self.focus);
+                self.remote_branch(ui, false);
                 choices(
                     ui,
                     "Update method",
@@ -223,9 +586,7 @@ impl Dialog {
                 );
             }
             Push => {
-                ui.label(format!("Push from  {}", self.branch));
-                self.pick_remote(ui);
-                field(ui, "Destination branch", &mut self.target, &mut self.focus);
+                self.remote_branch(ui, true);
                 ui.checkbox(&mut self.flags[0], "Track this remote branch");
                 ui.checkbox(&mut self.flags[1], "Push all tags");
                 ui.checkbox(&mut self.flags[2], "Force push (with lease)");
@@ -496,6 +857,175 @@ impl Dialog {
                 field(ui, "Commit email", &mut self.note, &mut self.focus);
                 ui.label("Updates local Git configuration for all worktrees of this repository. Authentication is separate.");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+    use egui::{Event, FullOutput, Key, Modifiers, RawInput, pos2};
+
+    fn dock() -> Rect {
+        Rect::from_center_size(pos2(136., 54.), vec2(60., 44.))
+    }
+    fn progress() -> Rect {
+        Rect::from_center_size(pos2(636., 56.), vec2(290., 40.))
+    }
+    fn action(kind: Action) -> Dialog {
+        Dialog::new(kind, "", "main", &["origin".into()])
+    }
+    fn key(key: Key) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+    fn input(t: f64, events: Vec<Event>) -> RawInput {
+        RawInput {
+            time: Some(t),
+            screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1280., 720.))),
+            events,
+            ..Default::default()
+        }
+    }
+    fn open(
+        ctx: &Context,
+        d: &mut Dialog,
+        t: f64,
+        motion: bool,
+        event: Option<Event>,
+    ) -> (FullOutput, Option<Job>) {
+        let mut job = None;
+        let out = ctx.run(input(t, event.into_iter().collect()), |ctx| {
+            if let Some(next) = d.show_at(ctx, 4, dock(), progress(), motion) {
+                assert!(job.is_none());
+                job = Some(next);
+            }
+        });
+        (out, job)
+    }
+    fn exit(ctx: &Context, t: f64, owner: usize) -> FullOutput {
+        ctx.run(input(t, vec![]), |ctx| {
+            Dialog::paint_exit(ctx, owner, progress(), true)
+        })
+    }
+    fn exiting(ctx: &Context) -> bool {
+        ctx.data(|d| d.get_temp::<Arc<Exit>>(exit_id()).is_some())
+    }
+    fn footer(output: &FullOutput, label: &str) -> Pos2 {
+        output
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|s| {
+                if let Shape::Text(text) = &s.shape
+                    && text.galley.job.text == label
+                {
+                    Some(text.pos + text.galley.rect.size() * 0.5)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| panic!("Missing button {label}"))
+    }
+
+    #[test]
+    fn actual_labels_travel_from_button_then_to_progress_and_release() {
+        let ctx = Context::default();
+        let mut d = action(Action::Pull);
+        open(&ctx, &mut d, 0., true, None);
+        let moving = footer(&open(&ctx, &mut d, 0.033, true, None).0, "Cancel");
+        let stable = footer(&open(&ctx, &mut d, 0.23, true, None).0, "Cancel");
+        assert!(moving.x > dock().center().x && moving.x < stable.x && moving.y < stable.y);
+        let (last, job) = open(&ctx, &mut d, 0.25, true, Some(key(Key::Enter)));
+        assert_eq!(job.unwrap().title, "Pull");
+        assert!(d.closed && exiting(&ctx));
+        assert!((footer(&last, "Pull").y - stable.y).abs() <= 1.);
+        assert!(
+            open(&ctx, &mut d, 0.28, true, Some(key(Key::Enter)))
+                .1
+                .is_none()
+        );
+        let mid = footer(&exit(&ctx, 0.36, 4), "Cancel");
+        assert!(mid.y < stable.y && mid.y > progress().center().y);
+        let end = footer(&exit(&ctx, 0.45, 4), "Cancel");
+        assert!((end.x - progress().center().x).abs() < 24. && end.y < 100.);
+        exit(&ctx, 0.47, 4);
+        assert!(!exiting(&ctx));
+    }
+
+    #[test]
+    fn escape_returns_to_source_and_tab_switch_cancels_the_overlay() {
+        let ctx = Context::default();
+        let mut d = action(Action::Push);
+        open(&ctx, &mut d, 0., true, None);
+        open(&ctx, &mut d, 0.2, true, None);
+        assert!(
+            open(&ctx, &mut d, 0.3, true, Some(key(Key::Escape)))
+                .1
+                .is_none()
+        );
+        assert!(d.closed && exiting(&ctx));
+        let end = footer(&exit(&ctx, 0.408, 4), "Cancel");
+        assert!((end.x - dock().center().x).abs() < 45. && end.y < 115.);
+        exit(&ctx, 0.41, 5);
+        assert!(!exiting(&ctx));
+        let mut other = action(Action::Fetch);
+        other.bind_owner(9);
+        assert!(
+            open(&ctx, &mut other, 0.5, true, Some(key(Key::Enter)))
+                .1
+                .is_none()
+        );
+        assert!(other.closed);
+    }
+
+    #[test]
+    fn reduced_motion_mouse_submit_is_immediate_and_has_no_exit() {
+        let ctx = Context::default();
+        let mut d = action(Action::Fetch);
+        open(&ctx, &mut d, 0., false, None);
+        let button = footer(&open(&ctx, &mut d, 0.018, false, None).0, "Fetch");
+        assert!(button.x > 640. && button.y > 360.);
+        open(
+            &ctx,
+            &mut d,
+            0.035,
+            false,
+            Some(Event::PointerMoved(button)),
+        );
+        for (t, pressed) in [(0.05, true), (0.068, false)] {
+            let event = Event::PointerButton {
+                pos: button,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let (_, job) = open(&ctx, &mut d, t, false, Some(event));
+            assert_eq!(job.is_some(), !pressed);
+        }
+        assert!(d.closed && !exiting(&ctx));
+    }
+
+    #[test]
+    fn enter_does_not_bypass_destructive_or_invalid_forms() {
+        for mut dialog in [
+            action(Action::Branch),
+            Dialog::new(Action::DeleteFile, "scratch.txt", "main", &[]),
+        ] {
+            let ctx = Context::default();
+            open(&ctx, &mut dialog, 0., true, None);
+            open(&ctx, &mut dialog, 0.2, true, None);
+            assert!(
+                open(&ctx, &mut dialog, 0.3, true, Some(key(Key::Enter)))
+                    .1
+                    .is_none()
+            );
+            assert!(!dialog.closed && !exiting(&ctx));
         }
     }
 }

@@ -42,6 +42,8 @@ actions! {
 
 pub struct Dialog {
     pub closed: bool,
+    owner: Option<usize>,
+    entered: Option<f64>,
     action: Action,
     branch: String,
     remotes: Vec<String>,
@@ -56,6 +58,10 @@ pub struct Dialog {
 }
 
 impl Dialog {
+    pub fn bind_owner(&mut self, tab_id: usize) {
+        self.owner = Some(tab_id);
+    }
+
     pub fn set_upstream(&mut self, remote: &str, branch: &str) {
         if matches!(self.action, Action::Fetch | Action::Pull | Action::Push)
             && self.remotes.iter().any(|r| r == remote)
@@ -99,6 +105,8 @@ impl Dialog {
                         && target.bytes().all(|b| b.is_ascii_hexdigit()))));
         Self {
             closed: false,
+            owner: None,
+            entered: None,
             action,
             branch: branch.to_owned(),
             remotes: remotes.to_vec(),

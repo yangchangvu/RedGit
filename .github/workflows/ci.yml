@@ -3,6 +3,7 @@ name: Windows Rust packages
 on:
   push:
     branches: [main]
+    tags: ['v*-preview.*']
   pull_request:
   workflow_dispatch:
 
@@ -27,6 +28,13 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+      - name: Verify preview tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+-preview\.\d+$' -or "v$version" -ne $env:GITHUB_REF_NAME) {
+            throw 'The preview tag must match VERSION.'
+          }
       - name: Install WiX into the runner temp directory
         run: dotnet tool install wix --version 5.0.2 --allow-roll-forward --tool-path "$env:RUNNER_TEMP\wix"
       - name: Test, build and verify the portable ZIP and MSI
@@ -38,3 +46,25 @@ jobs:
           path: |
             dist/RedGit-Rust-win-x64.zip
             dist/RedGit-Rust-Setup-x64.msi
+
+  publish-preview:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: test-package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RedGit-Rust-win-x64
+          path: dist
+      - name: Publish the verified Windows packages as a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum RedGit-Rust-Setup-x64.msi RedGit-Rust-win-x64.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --prerelease --latest=false --title "RedGit Rust $GITHUB_REF_NAME" \
+            --notes "Windows x64. Install Git for Windows first, then run the MSI or extract the portable ZIP. Unsigned preview. Includes Be Vietnam Pro, folder selection, a separate commit title, animated dialogs and per-tab Git progress." \
+            RedGit-Rust-Setup-x64.msi RedGit-Rust-win-x64.zip SHA256SUMS.txt

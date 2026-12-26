@@ -235,10 +235,14 @@ impl Tab {
             top += 30.;
         }
         let wide = r.width() > 630.;
-        let date = if wide { r.right() - 149. } else { r.right() };
+        let date = if wide { r.right() - 159. } else { r.right() };
         let hash = if wide { date - 110. } else { date };
         let author = if r.width() > 385. {
-            hash - if wide { 136. } else { 110. }
+            hash - if wide {
+                (r.width() * 0.163).clamp(138., 213.)
+            } else {
+                123.
+            }
         } else {
             hash
         };
@@ -252,7 +256,10 @@ impl Tab {
                 continue;
             }
             let h = box_at(left, top, right - left, 24.);
-            text(ui, h.center(), Align2::CENTER_CENTER, title, 13., p.muted);
+            if title != "Graph & subject" || h.width() > 200. {
+                ui.painter()
+                    .text(h.center(), Align2::CENTER_CENTER, title, bold(12.), p.muted);
+            }
             if left != r.left() {
                 ui.painter()
                     .vline(left, h.y_range(), Stroke::new(1_f32, p.line));
@@ -406,7 +413,10 @@ impl Tab {
                     for &(a, b, k) in &c.edges {
                         line(a, b, k, cy)
                     }
-                    let head = c.refs.contains("HEAD");
+                    let head = c
+                        .refs
+                        .split(", ")
+                        .any(|s| s == "HEAD" || s.starts_with("HEAD -> "));
                     let node = pos2(x(c.lane), cy);
                     paint.circle(
                         node,
@@ -421,6 +431,7 @@ impl Tab {
                     let mut start = x(c.lanes.max(c.lane + 1) - 1) + 11.;
                     if !c.refs.is_empty() {
                         for name in c.refs.split(", ").take(3) {
+                            let active_branch = name == "HEAD" || name.starts_with("HEAD -> ");
                             let name = name.trim_start_matches("HEAD -> ");
                             let w = (paint
                                 .layout_no_wrap(
@@ -436,11 +447,11 @@ impl Tab {
                             if start + w > author - 55. {
                                 break;
                             }
-                            let chip = box_at(start, y + 3., w, 18.);
+                            let chip = box_at(start, y + 2., w, 20.);
                             paint.rect_filled(
                                 chip,
                                 4,
-                                if head {
+                                if active_branch {
                                     rgb(0xffb833)
                                 } else if name.starts_with("tag:") {
                                     rgb(0xb2dabc)
@@ -454,35 +465,22 @@ impl Tab {
                     }
                     let subject = box_at(start, y, author - start - 5., 24.);
                     let label = clipped(ui, subject, &c.subject, p.text, head);
-                    if response.hovered() && (label.width() > subject.width() || !c.refs.is_empty())
+                    let cropped_author = hash > author
+                        && c.author.chars().count() as f32 * 7.4 > hash - author - 35.;
+                    if response.hovered()
+                        && (label.width() > subject.width() || !c.refs.is_empty() || cropped_author)
                     {
-                        response.on_hover_text(format!("{}\n{}\n{}", c.subject, c.refs, c.sha));
+                        response.on_hover_text(format!(
+                            "{}\n{} <{}>\n{}   {}",
+                            c.subject, c.author, c.email, c.refs, c.sha
+                        ));
                     }
                     if hash > author {
-                        let center = pos2(author + 13., cy);
-                        paint.circle_filled(
-                            center,
-                            7.,
-                            lane_color(
-                                c.email
-                                    .bytes()
-                                    .fold(0usize, |a, b| a.wrapping_add(b as usize)),
-                            )
-                            .gamma_multiply(0.82),
-                        );
-                        if let Some(ch) = c.author.chars().next() {
-                            text(
-                                ui,
-                                center,
-                                Align2::CENTER_CENTER,
-                                &ch.to_string(),
-                                10.,
-                                Color32::WHITE,
-                            );
-                        }
+                        let center = pos2(author + 15., cy);
+                        avatar(ui, center, &c.author, &c.email, 8.5);
                         clipped(
                             ui,
-                            box_at(author + 25., y, hash - author - 28., 24.),
+                            box_at(author + 30., y, hash - author - 35., 24.),
                             &c.author,
                             p.text,
                             head,
@@ -496,7 +494,7 @@ impl Tab {
                             p.text,
                             head,
                         );
-                        clipped(ui, box_at(date + 8., y, 138., 24.), &c.date, p.text, head);
+                        clipped(ui, box_at(date + 8., y, 149., 24.), &c.date, p.text, head);
                     }
                 }
             });
@@ -561,15 +559,7 @@ impl Tab {
                     ui.horizontal(|ui| {
                         ui.add_space(31.);
                         let (a, _) = ui.allocate_exact_size(vec2(61., 57.), Sense::hover());
-                        ui.painter().circle_filled(a.center(), 23., p.select);
-                        text(
-                            ui,
-                            a.center(),
-                            Align2::CENTER_CENTER,
-                            &d.author.chars().take(1).collect::<String>(),
-                            22.,
-                            p.blue,
-                        );
+                        avatar(ui, a.center(), &d.author, &d.email, 22.);
                         ui.vertical(|ui| {
                             ui.label(RichText::new("Author").strong());
                             ui.label(

@@ -208,6 +208,7 @@ impl App {
             let tid = tab.id;
             let cancel = Arc::new(AtomicBool::new(false));
             tab.cancel = Some(cancel.clone());
+            tab.activity.start(&job, &tab.name);
             tab.progress = job.clone();
             thread::spawn(move || {
                 let result = if cancel.load(Ordering::Relaxed) {

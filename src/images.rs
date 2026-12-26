@@ -1,8 +1,8 @@
 //! Image comparison. Git reads, decoding, premultiplication and scaling happen
 //! on a repository worker. Only the texture upload is deferred until display.
 use eframe::egui::{
-    self, Align, Align2, Color32, ColorImage, FontId, Layout, Rect, Sense, TextureHandle,
-    TextureOptions, Ui, pos2, vec2,
+    self, Align, Color32, ColorImage, FontId, Layout, Rect, Sense, TextureHandle, TextureOptions,
+    Ui, pos2, vec2,
 };
 use image::ImageReader;
 use std::{
@@ -245,28 +245,48 @@ impl Images {
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 31.), Sense::hover());
         ui.painter().rect_filled(head, 0., bg);
         ui.painter().hline(head.x_range(), head.bottom(), line);
-        ui.scope_builder(
+        // A child UI must not rewind the parent's cursor when there is just
+        // one image and the toolbar contains only painted text.
+        let mut controls = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(head.shrink2(vec2(7., 0.)))
+                .id_salt("image_header")
+                .max_rect(head.shrink2(vec2(8., 0.)))
                 .layout(Layout::right_to_left(Align::Center)),
-            |ui| {
-                if both {
-                    ui.selectable_value(&mut self.wipe, true, "Wipe")
-                        .on_hover_text("Drag the divider to compare");
-                    ui.selectable_value(&mut self.wipe, false, "Split");
-                }
-                let title = ui.available_rect_before_wrap();
-                ui.painter()
-                    .with_clip_rect(title.intersect(ui.clip_rect()))
-                    .text(
-                        title.left_center(),
-                        Align2::LEFT_CENTER,
-                        &self.path,
-                        FontId::proportional(12.),
-                        fg,
-                    );
-            },
         );
+        if both {
+            controls
+                .selectable_value(&mut self.wipe, true, "Wipe")
+                .on_hover_text("Drag the divider to compare");
+            controls.selectable_value(&mut self.wipe, false, "Split");
+        }
+        let title = controls.available_rect_before_wrap();
+        if title.width() > 10. {
+            let paint = ui.painter().with_clip_rect(title.intersect(ui.clip_rect()));
+            let layout = |value: &str| {
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    value.into(),
+                    FontId::proportional(13.),
+                    fg,
+                );
+                job.wrap.max_width = title.width();
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                paint.layout_job(job)
+            };
+            let mut name = layout(&self.path);
+            if name.elided
+                && let Some((_, file)) = self.path.rsplit_once('/')
+            {
+                name = layout(file);
+            }
+            paint.galley(
+                title.left_center() - vec2(0., name.size().y * 0.5),
+                name,
+                fg,
+            );
+            ui.interact(title, ui.id().with("image_path"), Sense::hover())
+                .on_hover_text(&self.path);
+        }
         let (body, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         if body.height() < 48. || body.width() < 64. {
             return;
@@ -286,6 +306,12 @@ impl Images {
             response.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
         }
         let x = body.left() + body.width() * if self.wipe { self.fraction } else { 0.5 };
+        let narrow = both && body.width() < 440.;
+        let band = if narrow && body.height() >= 85. {
+            43.
+        } else {
+            28.
+        };
         for (right, label, item) in [
             (false, "Before", &mut self.before),
             (true, "After", &mut self.after),
@@ -300,20 +326,40 @@ impl Images {
                     }
                 }
                 let p = ui.painter();
-                let title = if both {
-                    format!("{label}    {}", image.dimensions())
+                let full = if both {
+                    format!("{label}   {}", image.dimensions())
                 } else {
                     image.dimensions()
                 };
-                p.with_clip_rect(pane.intersect(ui.clip_rect())).text(
-                    pane.center_top() + vec2(0., 12.),
-                    Align2::CENTER_CENTER,
-                    title,
+                let display = if narrow && band > 28. {
+                    format!("{label}\n{}", image.dimensions())
+                } else if narrow {
+                    label.into()
+                } else {
+                    full.clone()
+                };
+                let mut meta = pane;
+                meta.max.y = meta.top() + band;
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    display,
                     FontId::proportional(12.),
                     fg,
                 );
+                job.wrap.max_width = (meta.width() - 10.).max(1.);
+                job.wrap.max_rows = if band > 28. { 2 } else { 1 };
+                job.wrap.break_anywhere = true;
+                job.break_on_newline = true;
+                job.halign = Align::Center;
+                let info = p.layout_job(job);
+                p.with_clip_rect(meta.intersect(ui.clip_rect())).galley(
+                    meta.center() - vec2(0., info.size().y * 0.5),
+                    info,
+                    fg,
+                );
+                ui.interact(meta, ui.id().with(("dimensions", right)), Sense::hover())
+                    .on_hover_text(full);
                 let mut canvas = if self.wipe { body } else { pane };
-                canvas.min.y += 23.;
+                canvas.min.y += band;
                 let mut clip = canvas;
                 if self.wipe {
                     if right {
@@ -332,7 +378,7 @@ impl Images {
         if both {
             if self.wipe {
                 ui.painter()
-                    .vline(x, body.top() + 23.0..=body.bottom(), (2., accent));
+                    .vline(x, body.top() + band..=body.bottom(), (2., accent));
                 ui.painter()
                     .circle_filled(pos2(x, body.center().y), 5., accent);
             } else {
@@ -347,6 +393,60 @@ mod tests {
     use super::*;
     use std::{fs, path::PathBuf};
 
+    #[test]
+    fn metadata_stays_below_the_file_separator() {
+        let ctx = egui::Context::default();
+        let picture = || Source {
+            width: 128,
+            height: 128,
+            bytes: 14540,
+            pixels: Some(ColorImage::filled([2, 2], Color32::WHITE)),
+            texture: None,
+        };
+        for both in [false, true] {
+            let mut pair = Images {
+                path: "assets/ui/sprites/yanhuo_00026.png".into(),
+                before: Some(picture()),
+                after: both.then(picture),
+                checker: None,
+                wipe: false,
+                fraction: 0.5,
+            };
+            for w in [210., 321., 900.] {
+                let out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(w, 290.))),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ctx, |ui| pair.show(ui));
+                    },
+                );
+                let mut count = 0;
+                for shape in out.shapes {
+                    if let egui::Shape::Text(t) = shape.shape
+                        && t.galley.text().contains("128")
+                    {
+                        let bounds = t.galley.rect.translate(t.pos.to_vec2());
+                        assert!(bounds.top() > 31., "metadata overlaps divider: {bounds:?}");
+                        let expect = if both {
+                            if count == 0 { w / 4. } else { w * 0.75 }
+                        } else {
+                            w / 2.
+                        };
+                        assert!(
+                            (bounds.center().x - expect).abs() < 2.,
+                            "metadata center {bounds:?}, expected {expect}"
+                        );
+                        count += 1;
+                    }
+                }
+                assert_eq!(count, if both { 2 } else { 1 });
+            }
+        }
+    }
     struct Scratch(PathBuf);
     impl Drop for Scratch {
         fn drop(&mut self) {

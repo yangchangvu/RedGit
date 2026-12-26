@@ -31,7 +31,9 @@ $output = @(
     ''
     'The application icon is retained from RedGit 2026.26.2. See LICENSE.'
     'Bundled font notices and license files distributed with the crates follow.'
-    'The Windows UI reads Segoe UI, Segoe MDL2 Assets and Consolas from the system.'
+    'The Windows UI can read Segoe UI, Segoe MDL2 Assets and Consolas from the system.'
+    'Be Vietnam Pro Regular and SemiBold from https://github.com/google/fonts/tree/main/ofl/bevietnampro'
+    ((Get-Content -LiteralPath assets/fonts/OFL.txt -Raw) -replace "[ \t]+\r?\n","`n").Trim()
     ''
     foreach ($key in $notices.Keys) {
         '----------------------------------------------------------------'

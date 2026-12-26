@@ -4,14 +4,298 @@ pub(super) enum Row {
     Folder(String, usize, bool),
     File(usize, usize),
 }
+
+// The actionable selection remains a snapshot of concrete changed paths. Never
+// pass a directory to Git: a new, filtered or hidden file must not be staged.
+#[derive(Default)]
+pub(super) struct TreePick {
+    folders: BTreeSet<String>,
+    anchor: Option<(String, bool)>,
+    staged_closed: BTreeSet<String>,
+    filtered_closed: [BTreeSet<String>; 2],
+    filter: String,
+}
+
+fn under(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .is_some_and(|tail| tail.starts_with('/'))
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::*;
+
+    fn item(path: &str, worktree: char, index: char) -> Change {
+        Change {
+            path: path.into(),
+            worktree,
+            index,
+            conflict: worktree == 'U',
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn folder_actions_are_limited_to_matching_non_conflict_paths() {
+        let mut tab = Tab {
+            page: Page::Local,
+            changes_filter: "PNG".into(),
+            changes: vec![
+                item("assets/images/a.png", 'M', 'M'),
+                item("assets/images/b.png", '?', ' '),
+                item("assets/images/c.txt", 'M', ' '),
+                item("assets/images/d.png", 'U', ' '),
+                item("assets/images/e.png", 'M', ' '),
+                item("assets2/z.png", 'M', ' '),
+            ],
+            ..Default::default()
+        };
+        tab.hidden.insert("assets/images/e.png".into());
+        tab.rebuild(true);
+        tab.pick_row(false, 1, Modifiers::NONE);
+        assert_eq!(
+            tab.paths(false, true, None),
+            vec!["assets/images/a.png", "assets/images/b.png"]
+        );
+        tab.toggle_folder("assets".into(), false, true);
+        assert!(matches!(tab.flat[0][0], Row::Folder(_, _, false)));
+        assert!(tab.tree_pick.folders.contains("assets/images"));
+        assert!(matches!(tab.flat[1][0], Row::Folder(_, _, true)));
+        assert_eq!(tab.selected.len(), 2);
+        let mut cfg = Config::default();
+        tab.hide(tab.selected.iter().cloned().collect(), &mut cfg);
+        assert!(tab.selected.is_empty());
+        assert_eq!(tab.hidden.len(), 3);
+        assert!(!tab.hidden.contains("assets/images/d.png"));
+        assert_eq!(
+            tab.paths(false, false, None),
+            vec!["assets/images/d.png", "assets2/z.png"]
+        );
+        tab.changes_filter.clear();
+        tab.rebuild(true);
+        assert!(matches!(tab.flat[0][0], Row::Folder(_, _, true)));
+    }
+
+    #[test]
+    fn staged_renames_and_modifier_clicks_use_concrete_paths() {
+        let mut rename = item("a/a.txt", 'M', 'R');
+        rename.old = "old/name.txt".into();
+        let mut tab = Tab {
+            changes: vec![
+                rename,
+                item("a/b.txt", 'M', ' '),
+                item("a/c.txt", 'M', ' '),
+                item("b/d.txt", 'M', 'M'),
+            ],
+            ..Default::default()
+        };
+        tab.rebuild(true);
+        tab.pick_row(true, 0, Modifiers::NONE);
+        assert_eq!(tab.paths(true, true, None), vec!["a/a.txt", "old/name.txt"]);
+        tab.pick_row(false, 1, Modifiers::NONE);
+        tab.pick_row(false, 3, Modifiers::SHIFT);
+        assert_eq!(tab.selected.len(), 3);
+        tab.pick_row(false, 2, Modifiers::SHIFT);
+        assert_eq!(tab.selected.len(), 2);
+        tab.pick_row(false, 4, Modifiers::COMMAND);
+        assert_eq!(tab.selected.len(), 3);
+        tab.pick_row(false, 4, Modifiers::COMMAND);
+        assert_eq!(tab.paths(false, true, None), vec!["a/a.txt", "a/b.txt"]);
+    }
+
+    #[test]
+    fn local_folder_click_does_not_toggle_or_stage() {
+        let ctx = Context::default();
+        crate::style::fonts(&ctx);
+        let pool = Pool::new(ctx.clone());
+        let mut cfg = Config::default();
+        let mut tab = Tab {
+            page: Page::Local,
+            changes: vec![item("textures/icon.png", 'M', ' ')],
+            ..Default::default()
+        };
+        tab.rebuild(true);
+        let frame = |tab: &mut Tab, cfg: &mut Config, events: Vec<Event>| {
+            let screen = box_at(0., 0., 215., 210.);
+            let mut cmds = Vec::new();
+            let _ = ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        tab.file_list(
+                            ui,
+                            screen,
+                            false,
+                            cfg,
+                            Palette::new(false),
+                            &pool,
+                            &mut cmds,
+                        );
+                    });
+                },
+            );
+            assert!(cmds.is_empty(), "Folder clicks must never execute Git");
+        };
+        let click = |tab: &mut Tab, cfg: &mut Config, x: f32| {
+            let pos = pos2(x, 39.);
+            frame(tab, cfg, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(
+                    tab,
+                    cfg,
+                    vec![Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: PointerButton::Primary,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
+            frame(tab, cfg, vec![]);
+        };
+        frame(&mut tab, &mut cfg, vec![]);
+        click(&mut tab, &mut cfg, 72.);
+        assert!(tab.tree_pick.folders.contains("textures"));
+        assert_eq!(tab.flat[0].len(), 2);
+        click(&mut tab, &mut cfg, 72.);
+        assert_eq!(tab.flat[0].len(), 1);
+        click(&mut tab, &mut cfg, 11.);
+        assert_eq!(tab.flat[0].len(), 2);
+        assert!(tab.selected.contains("textures/icon.png"));
+        assert!(tab.file.is_none() && tab.local_file.is_none());
+    }
+}
+
 impl Tab {
+    fn clear_pick(&mut self) {
+        self.selected.clear();
+        self.tree_pick.folders.clear();
+        self.tree_pick.anchor = None;
+    }
+
+    fn toggle_folder(&mut self, key: String, staged: bool, tree: bool) {
+        let folded = if !self.changes_filter.is_empty() {
+            &mut self.tree_pick.filtered_closed[staged as usize]
+        } else if staged {
+            &mut self.tree_pick.staged_closed
+        } else {
+            &mut self.collapsed
+        };
+        if !folded.remove(&key) {
+            folded.insert(key);
+        }
+        self.rebuild(tree);
+    }
+
+    // Return only the file that should be previewed. Selecting a folder does
+    // not choose an arbitrary file, and never starts a write operation.
+    fn pick_row(&mut self, staged: bool, idx: usize, m: Modifiers) -> Option<usize> {
+        let side = staged as usize;
+        if self.staged != staged {
+            self.clear_pick();
+        }
+        self.staged = staged;
+        let row = self.flat[side].get(idx)?;
+        let (path, file) = match row {
+            Row::Folder(key, ..) => (key.clone(), None),
+            Row::File(i, _) => (self.changes[*i].path.clone(), Some(*i)),
+        };
+        let anchor = if m.shift {
+            self.tree_pick.anchor.as_ref().and_then(|(name, folder)| {
+                self.flat[side].iter().position(|item| match item {
+                    Row::Folder(dir, ..) => *folder && dir == name,
+                    Row::File(i, _) => !folder && self.changes[*i].path == *name,
+                })
+            })
+        } else {
+            None
+        };
+        if !m.command {
+            self.selected.clear();
+            self.tree_pick.folders.clear();
+        }
+        if let Some(a) = anchor {
+            for row in &self.flat[side][a.min(idx)..=a.max(idx)] {
+                if let Row::File(i, _) = row
+                    && !self.changes[*i].conflict
+                {
+                    self.selected.insert(self.changes[*i].path.clone());
+                }
+            }
+        } else {
+            self.tree_pick.anchor = Some((path.clone(), file.is_none()));
+        }
+        if let Some(i) = file {
+            if m.command && !m.shift && self.selected.remove(&path) {
+                self.tree_pick.folders.retain(|dir| !under(&path, dir));
+                return None;
+            }
+            self.selected.insert(path);
+            return Some(i);
+        }
+        if m.command && !m.shift && self.tree_pick.folders.contains(&path) {
+            self.tree_pick
+                .folders
+                .retain(|dir| dir != &path && !under(dir, &path) && !under(&path, dir));
+            self.selected.retain(|file| !under(file, &path));
+            return None;
+        }
+        self.tree_pick.folders.insert(path.clone());
+        let filter = &self.tree_pick.filter;
+        for c in &self.changes {
+            if !c.conflict
+                && (if staged { c.index } else { c.worktree }) != ' '
+                && under(&c.path, &path)
+                && !self.hidden.contains(&c.path)
+                && (filter.is_empty() || c.path.to_lowercase().contains(filter))
+            {
+                self.selected.insert(c.path.clone());
+            }
+        }
+        None
+    }
+
     pub(super) fn rebuild(&mut self, tree: bool) {
         self.hidden_count = 0;
         self.hidden_staged = false;
         self.flat = Default::default();
         let filter = self.changes_filter.to_lowercase();
-        let mut folders: [BTreeSet<String>; 2] = Default::default();
+        if self.tree_pick.filter != filter {
+            self.tree_pick.filtered_closed = Default::default();
+            self.tree_pick.filter.clone_from(&filter);
+            self.tree_pick.folders.clear();
+            self.tree_pick.anchor = None;
+            self.selected.retain(|s| s.to_lowercase().contains(&filter));
+            if self
+                .local_file
+                .as_ref()
+                .is_some_and(|file| !file.path.to_lowercase().contains(&filter))
+            {
+                self.local_file = None;
+                if self.page == Page::Local {
+                    self.clear_file();
+                }
+            }
+        }
+        let mut folders: [BTreeSet<&str>; 2] = Default::default();
+        let folded = if filter.is_empty() {
+            [&self.collapsed, &self.tree_pick.staged_closed]
+        } else {
+            [
+                &self.tree_pick.filtered_closed[0],
+                &self.tree_pick.filtered_closed[1],
+            ]
+        };
         for (i, c) in self.changes.iter().enumerate() {
+            // A worktree refresh can turn a file into a conflict after a
+            // folder click. Require explicit selection before staging it.
+            if c.conflict && !self.tree_pick.folders.is_empty() {
+                self.selected.remove(&c.path);
+            }
             if !c.conflict && self.hidden.contains(&c.path) {
                 self.hidden_count += 1;
                 self.hidden_staged |= c.index != ' ';
@@ -29,9 +313,8 @@ impl Tab {
                 if tree {
                     for (slash, _) in c.path.match_indices('/') {
                         let key = &c.path[..slash];
-                        let open = !filter.is_empty() || !self.collapsed.contains(key);
-                        if !folders[j].contains(key) {
-                            folders[j].insert(key.into());
+                        let open = !folded[j].contains(key);
+                        if folders[j].insert(key) {
                             self.flat[j].push(Row::Folder(key.into(), level, open));
                         }
                         if !open {
@@ -46,6 +329,15 @@ impl Tab {
                 }
             }
         }
+        // Collapsing a parent only changes the drawn rows, not the selection.
+        self.tree_pick.folders.retain(|dir| {
+            folders[self.staged as usize].contains(dir.as_str())
+                || self
+                    .selected
+                    .range(format!("{dir}/")..)
+                    .next()
+                    .is_some_and(|path| under(path, dir))
+        });
     }
     pub(super) fn paths(&self, staged: bool, selected: bool, folder: Option<&str>) -> Vec<String> {
         let filter = self.changes_filter.to_lowercase();
@@ -60,7 +352,7 @@ impl Tab {
             if !filter.is_empty() && !c.path.to_lowercase().contains(&filter) {
                 continue;
             }
-            if folder.is_some_and(|d| !c.path.strip_prefix(d).is_some_and(|s| s.starts_with('/'))) {
+            if folder.is_some_and(|d| c.conflict || !under(&c.path, d)) {
                 continue;
             }
             paths.insert(c.path.clone());
@@ -77,6 +369,9 @@ impl Tab {
         folder: Option<&str>,
         cmds: &mut Vec<Cmd>,
     ) {
+        if self.busy() {
+            return;
+        }
         let paths = self.paths(staged, selected, folder);
         if !paths.is_empty() {
             cmds.push(Cmd::Run(Job::stage(paths, !staged)))
@@ -159,51 +454,85 @@ impl Tab {
                             let item = &self.flat[side][idx];
                             match item {
                                 Row::Folder(key, level, open) => {
-                                    let xx = x + (*level).min(7) as f32 * 17. + 14.;
-                                    let resp = hit(ui, r, (idx, "f"), p, false);
+                                    let active = staged == self.staged
+                                        && self.tree_pick.folders.contains(key);
+                                    let resp = hit(ui, r, ("dir", key), p, active);
+                                    let origin = files::tree_origin(r, *level);
+                                    let y = r.center().y;
                                     icon(
                                         ui,
-                                        pos2(xx, r.center().y),
+                                        pos2(origin, y),
                                         if *open { "\u{e70d}" } else { "\u{e76c}" },
                                         10.,
-                                        p.text,
+                                        p.muted,
                                     );
                                     icon(
                                         ui,
-                                        pos2(xx + 17., r.center().y),
+                                        pos2(origin + 17., y),
                                         if *open { "\u{e838}" } else { "\u{e8b7}" },
                                         14.,
                                         p.gold,
                                     );
-                                    clipped(
+                                    files::tree_name(
                                         ui,
-                                        box_at(xx + 30., r.top(), r.right() - xx - 32., 24.),
+                                        r,
+                                        origin,
                                         key.rsplit('/').next().unwrap_or(key),
                                         p.text,
-                                        false,
                                     );
-                                    if resp.clicked() {
-                                        toggle = Some(key.clone())
+                                    let modifiers = ui.input(|i| i.modifiers);
+                                    match files::folder_click(&resp, origin, key, modifiers) {
+                                        files::FolderClick::Toggle => toggle = Some(key.clone()),
+                                        files::FolderClick::Select => {
+                                            select = Some((idx, modifiers, false))
+                                        }
+                                        files::FolderClick::None
+                                            if resp.secondary_clicked() && !active =>
+                                        {
+                                            select = Some((idx, Modifiers::NONE, false));
+                                        }
+                                        _ => {}
                                     }
                                     resp.context_menu(|ui| {
                                         ui.spacing_mut().item_spacing = vec2(4., 3.);
-                                        if ui.button(format!("{verb} folder")).clicked() {
-                                            self.stage(staged, false, Some(key), cmds);
+                                        let target = if active { None } else { Some(key.as_str()) };
+                                        let paths = self.paths(staged, active, target);
+                                        let label = if active {
+                                            format!("{verb} selection")
+                                        } else {
+                                            format!("{verb} folder")
+                                        };
+                                        if ui
+                                            .add_enabled(!paths.is_empty(), Button::new(label))
+                                            .clicked()
+                                        {
+                                            cmds.push(Cmd::Run(Job::stage(paths.clone(), !staged)));
                                             ui.close()
                                         }
-                                        if ui.button("Hide from Local Changes").clicked() {
-                                            hide = self.paths(staged, false, Some(key));
+                                        if ui
+                                            .add_enabled(
+                                                !paths.is_empty(),
+                                                Button::new("Hide from Local Changes"),
+                                            )
+                                            .clicked()
+                                        {
+                                            hide = paths;
                                             ui.close()
+                                        }
+                                        if ui.button("Copy relative path").clicked() {
+                                            ui.ctx().copy_text(key.clone());
+                                            ui.close();
                                         }
                                     });
+                                    resp.on_hover_text(key);
                                 }
                                 Row::File(i, level) => {
                                     let c = &self.changes[*i];
-                                    let xx = x + (*level).min(7) as f32 * 17. + 28.;
+                                    let origin = files::tree_origin(r, *level);
                                     let active =
                                         staged == self.staged && self.selected.contains(&c.path);
-                                    let resp =
-                                        hit(ui, r, (*i, "path"), p, active).on_hover_text(&c.path);
+                                    let resp = hit(ui, r, ("path", &c.path), p, active)
+                                        .on_hover_text(&c.path);
                                     let code = if staged { c.index } else { c.worktree };
                                     let color = match code {
                                         'A' | '?' => p.green,
@@ -211,35 +540,29 @@ impl Tab {
                                         'R' => p.gold,
                                         _ => p.blue,
                                     };
-                                    let tag = box_at(xx - 7., r.top() + 5., 15., 15.);
-                                    ui.painter().rect_filled(tag, 2, color.gamma_multiply(0.17));
-                                    text(
-                                        ui,
-                                        tag.center(),
-                                        Align2::CENTER_CENTER,
-                                        &code.to_string(),
-                                        11.,
-                                        color,
-                                    );
+                                    let center = pos2(origin + 17., r.center().y);
+                                    let tag = Rect::from_center_size(center, vec2(16., 16.));
+                                    ui.painter().rect_filled(tag, 3, color.gamma_multiply(0.17));
+                                    initial(ui, center, &code.to_string(), 11., color);
                                     let label = if cfg.tree {
                                         c.path.rsplit('/').next().unwrap_or(&c.path)
                                     } else {
                                         &c.path
                                     };
-                                    clipped(
-                                        ui,
-                                        box_at(xx + 15., r.top(), r.right() - xx - 18., 24.),
-                                        label,
-                                        p.text,
-                                        false,
-                                    );
-                                    if resp.clicked() || resp.secondary_clicked() && !active {
+                                    files::tree_name(ui, r, origin, label, p.text);
+                                    if resp.clicked() {
+                                        let modifiers = ui.input(|i| i.modifiers);
+                                        let double = double_click(
+                                            &resp,
+                                            (&c.path, staged, modifiers.is_none()),
+                                        );
                                         select = Some((
-                                            *i,
                                             idx,
-                                            ui.input(|i| i.modifiers),
-                                            double_click(&resp, (&c.path, staged)),
+                                            modifiers,
+                                            double && modifiers.is_none() && !c.conflict,
                                         ));
+                                    } else if resp.secondary_clicked() && !active {
+                                        select = Some((idx, Modifiers::NONE, false));
                                     }
                                     resp.context_menu(|ui| {
                                         ui.spacing_mut().item_spacing = vec2(4., 3.);
@@ -304,29 +627,9 @@ impl Tab {
                         }
                     });
             });
-            if let Some((i, idx, m, double)) = select {
-                let c = &self.changes[i];
-                if self.staged != staged || !(m.command || m.shift) {
-                    self.selected.clear()
-                }
-                if m.shift
-                    && let Some(anchor) = &self.local_file
-                    && let Some(k) = self.flat[side].iter().position(
-                        |r| matches!(r,Row::File(n,_) if self.changes[*n].path==anchor.path),
-                    )
-                {
-                    for row in &self.flat[side][k.min(idx)..=k.max(idx)] {
-                        if let Row::File(n, _) = row {
-                            self.selected.insert(self.changes[*n].path.clone());
-                        }
-                    }
-                }
-                self.staged = staged;
-                if m.command && self.selected.remove(&c.path) {
-                    self.local_file = None;
-                    self.clear_file()
-                } else {
-                    self.selected.insert(c.path.clone());
+            if let Some((idx, modifiers, double)) = select {
+                if let Some(i) = self.pick_row(staged, idx, modifiers) {
+                    let c = &self.changes[i];
                     let mode = if staged {
                         "staged"
                     } else if c.worktree == '?' {
@@ -338,13 +641,13 @@ impl Tab {
                     if double {
                         self.stage(staged, true, None, cmds)
                     }
+                } else {
+                    self.local_file = None;
+                    self.clear_file();
                 }
             }
             if let Some(key) = toggle {
-                if !self.collapsed.remove(&key) {
-                    self.collapsed.insert(key);
-                }
-                self.rebuild(cfg.tree);
+                self.toggle_folder(key, staged, cfg.tree);
             }
             if !hide.is_empty() {
                 self.hide(hide, cfg)
@@ -352,9 +655,23 @@ impl Tab {
         });
     }
     fn hide(&mut self, paths: Vec<String>, cfg: &mut Config) {
-        self.hidden.extend(paths);
+        if !paths.is_empty() {
+            let requested = paths.into_iter().collect::<BTreeSet<_>>();
+            self.hidden.extend(
+                self.changes
+                    .iter()
+                    .filter(|c| {
+                        !c.conflict
+                            && (if self.staged { c.index } else { c.worktree }) != ' '
+                            && requested.contains(&c.path)
+                            && (self.tree_pick.filter.is_empty()
+                                || c.path.to_lowercase().contains(&self.tree_pick.filter))
+                    })
+                    .map(|c| c.path.clone()),
+            );
+        }
         cfg.hidden.insert(self.root.clone(), self.hidden.clone());
-        self.selected.clear();
+        self.clear_pick();
         self.local_file = None;
         self.clear_file();
         self.rebuild(cfg.tree);
@@ -370,7 +687,7 @@ impl Tab {
     ) {
         let w = cfg.file_width.clamp(213., (r.width() - 295.).max(213.));
         let (x, y) = (r.left(), r.top());
-        let h = cfg.commit_h.clamp(105., (r.height() - 150.).max(105.));
+        let h = cfg.commit_h.clamp(124., (r.height() - 150.).max(124.));
         split(
             ui,
             box_at(x + w, y, 6., r.height()),
@@ -390,7 +707,7 @@ impl Tab {
             "msg_size",
             false,
             &mut cfg.commit_h,
-            105.,
+            124.,
             r.height() - 150.,
             -1.,
             p,
@@ -503,66 +820,7 @@ impl Tab {
         );
         self.preview_ui(ui, box_at(right, y, rw, r.height() - h - 6.), p, cfg, cmds);
         let msg = box_at(right, r.bottom() - h, rw, h);
-        surface(ui, msg, p.bg, "commit_box", |ui| {
-            text(
-                ui,
-                msg.left_top() + vec2(11., 14.),
-                Align2::LEFT_CENTER,
-                "Commit message",
-                13.,
-                p.text,
-            );
-            text(
-                ui,
-                msg.right_top() + vec2(-12., 14.),
-                Align2::RIGHT_CENTER,
-                &format!(
-                    "{} / 72",
-                    self.message.lines().next().unwrap_or("").chars().count()
-                ),
-                12.,
-                p.muted,
-            );
-            let editor = box_at(right + 8., msg.top() + 27., rw - 16., h - 65.);
-            let resp = ui.put(
-                editor,
-                TextEdit::multiline(&mut self.message)
-                    .hint_text("Write a summary…")
-                    .min_size(editor.size())
-                    .desired_width(editor.width())
-                    .font(FontId::monospace(13.))
-                    .margin(Margin::symmetric(7, 5)),
-            );
-            if std::mem::take(&mut self.focus_message) {
-                resp.request_focus()
-            }
-            let row = box_at(right + 9., r.bottom() - 34., rw - 17., 31.);
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(row)
-                    .layout(Layout::right_to_left(Align::Center)),
-            );
-            let enabled = !self.busy() && (!self.message.trim().is_empty() || self.amend);
-            if rw > 350.
-                && child
-                    .add_enabled(enabled, Button::new("Commit & Push"))
-                    .clicked()
-            {
-                cmds.push(Cmd::Commit(true))
-            }
-            if child
-                .add_enabled(
-                    enabled,
-                    Button::new(RichText::new("Commit").color(Color32::WHITE)).fill(p.blue),
-                )
-                .clicked()
-            {
-                cmds.push(Cmd::Commit(false))
-            }
-            child.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.checkbox(&mut self.amend, "Amend");
-            });
-        });
+        self.compose(ui, msg, p, cmds);
     }
 }
 #[cfg(test)]

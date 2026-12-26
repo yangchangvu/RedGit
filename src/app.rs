@@ -18,10 +18,12 @@ use std::{
     time::{Duration, Instant},
 };
 mod chrome;
+mod compose;
 mod files;
 mod history;
 mod input;
 mod local;
+mod progress;
 mod resolve;
 mod windows;
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
@@ -75,10 +77,14 @@ struct Tab {
     failed_diff: String,
     local_file: Option<File>,
     message: String,
+    description: String,
+    staged_count: usize,
     amend: bool,
     focus_message: bool,
     profile: Option<Profile>,
     progress: String,
+    tree_pick: local::TreePick,
+    activity: progress::Activity,
     cancel: Option<Arc<AtomicBool>>,
     monitor: Option<Monitor>,
     changed: Option<Instant>,
@@ -288,6 +294,7 @@ impl Tab {
                     }
                     return;
                 }
+                self.staged_count = changes.iter().filter(|c| c.index != ' ').count();
                 self.changes = changes;
                 self.rebuild(config.tree);
                 let valid = |c: &Change| {
@@ -409,6 +416,15 @@ impl Tab {
             return;
         }
         self.progress = job.title.clone();
+        let target = job.context();
+        self.activity.start(
+            &job.title,
+            if target.is_empty() {
+                &self.refs.branch
+            } else {
+                &target
+            },
+        );
         let path = if self.ready {
             self.root.clone()
         } else {
@@ -488,6 +504,9 @@ pub(crate) struct App {
     closed: Vec<PathBuf>,
     popup: Option<Popup>,
     dialog: Option<Dialog>,
+    dialog_anchor: Rect,
+    toolbar_buttons: [Rect; 5],
+    progress_rect: Rect,
     confirm: Option<(String, Job)>,
     cmds: Vec<Cmd>,
     query: String,
@@ -557,6 +576,9 @@ impl App {
             closed: vec![],
             popup: None,
             dialog: None,
+            dialog_anchor: Rect::NOTHING,
+            toolbar_buttons: [Rect::NOTHING; 5],
+            progress_rect: Rect::NOTHING,
             confirm: None,
             cmds: vec![],
             query: String::new(),
@@ -587,7 +609,7 @@ impl App {
         }
         if let Some((_, mode, _)) = &app.preview {
             let t = &mut app.tabs[app.active];
-            if mode == "changes" {
+            if matches!(mode.as_str(), "changes" | "image") {
                 t.page = Page::Local
             }
             if mode == "diff" || mode == "dark" {
@@ -693,7 +715,8 @@ impl App {
                 }
                 Msg::Progress(id, s) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
-                        tab.progress = s
+                        tab.activity.update(&s);
+                        tab.progress = s.lines().last().unwrap_or_default().to_owned()
                     }
                 }
                 Msg::Done(id, title, path, res) => {
@@ -715,8 +738,13 @@ impl App {
                             e
                         }
                     };
+                    if !ok {
+                        t.activity.update(&output);
+                    }
+                    t.activity.finish(ok);
+                    let summary = t.activity.summary();
                     t.log.push_front(format!(
-                        "{title}  ·  {}\n{}",
+                        "{title}  ·  {}\n{summary}\n{}",
                         if ok { "Done" } else { "Failed" },
                         output
                     ));
@@ -726,6 +754,7 @@ impl App {
                     }
                     if ok && title == "Commit" {
                         t.message.clear();
+                        t.description.clear();
                         t.amend = false
                     }
                     if matches!(
@@ -962,12 +991,34 @@ impl App {
         let tab = &self.tabs[self.active];
         let ready = tab.ready && !tab.pending.iter().any(|b| *b);
         if !self.captured
+            && ready
+            && self.dialog.is_none()
+            && matches!(mode.as_str(), "pull" | "push")
+            && start.elapsed() < Duration::from_secs(10)
+        {
+            self.cmds.push(Cmd::Action(
+                if mode == "pull" {
+                    Action::Pull
+                } else {
+                    Action::Push
+                },
+                String::new(),
+            ));
+            self.dispatch(ctx);
+            self.preview.as_mut().unwrap().2 = Instant::now();
+            ctx.request_repaint();
+            return;
+        }
+        if !self.captured
             && (ready && start.elapsed() > Duration::from_millis(780)
                 || start.elapsed() > Duration::from_secs(12))
         {
-            if mode == "changes"
+            if matches!(mode.as_str(), "changes" | "image")
                 && tab.local_file.is_none()
-                && let Some(c) = tab.changes.iter().find(|c| c.worktree != ' ')
+                && let Some(c) = tab.changes.iter().find(|c| {
+                    c.worktree != ' '
+                        && (mode != "image" || c.path.to_ascii_lowercase().ends_with(".png"))
+                })
             {
                 let f = File::new(
                     if c.worktree == '?' {
@@ -1064,6 +1115,9 @@ impl eframe::App for App {
                 let r = ui.max_rect();
                 if modal {
                     ui.disable();
+                    if self.dialog.is_some() {
+                        ui.set_opacity(1.0)
+                    }
                 }
                 self.content(ui, r);
                 if !modal {

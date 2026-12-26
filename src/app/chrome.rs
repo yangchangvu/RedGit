@@ -281,18 +281,21 @@ impl App {
         .enumerate()
         {
             let w = if idx == 0 {
-                if narrow { 80. } else { 101. }
+                if narrow { 86. } else { 107. }
             } else if idx == 10 {
                 88.
             } else if narrow {
-                49.
+                51.
             } else {
-                55.
+                60.
             };
             if idx == 6 {
                 xx = end - 4. * w - 98.
             }
             let btn = box_at(xx, y + 36., w, 43.);
+            if (1..=5).contains(&idx) {
+                self.toolbar_buttons[idx - 1] = btn;
+            }
             let enabled = t.ready || idx == 0 || idx == 10;
             let resp = hit(ui, btn, ("toolbar", idx), p, false);
             let col = if !enabled {
@@ -302,21 +305,32 @@ impl App {
             } else {
                 p.muted
             };
-            let lift = ui
-                .ctx()
-                .animate_bool(resp.id.with("lift"), resp.hovered() && enabled);
+            let lift = ui.ctx().animate_bool(
+                resp.id.with("lift"),
+                resp.hovered() && enabled && cfg.motion,
+            );
             icon(
                 ui,
                 pos2(btn.center().x, btn.top() + 14. - lift),
                 glyph,
-                15.,
+                16.,
                 col,
             );
-            ui.painter().with_clip_rect(btn).text(
-                pos2(btn.center().x, btn.top() + 32.),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(12.),
+            let mut label_job = egui::text::LayoutJob::simple_singleline(
+                label.into(),
+                FontId::proportional(if narrow { 11.25 } else { 12. }),
+                col,
+            );
+            label_job.wrap.max_width = btn.width() - 3.;
+            label_job.wrap.max_rows = 1;
+            label_job.wrap.break_anywhere = true;
+            let g = ui.painter().layout_job(label_job);
+            ui.painter().with_clip_rect(btn).galley(
+                pos2(
+                    btn.center().x - g.size().x / 2.,
+                    btn.top() + 32. - g.size().y / 2.,
+                ),
+                g,
                 col,
             );
             if idx == 9 && enabled {
@@ -352,32 +366,13 @@ impl App {
                 xx += 7.;
             }
         }
-        let mid = box_at(
-            r.center().x - if narrow { 78. } else { 121. },
-            y + 38.,
-            if narrow { 156. } else { 242. },
-            39.,
-        );
-        if t.busy() {
-            ui.painter().rect_filled(mid, 4, p.select);
-            clipped(
-                ui,
-                mid.shrink2(vec2(7., 0.)).shrink2(vec2(20., 0.)),
-                &t.progress,
-                p.text,
-                false,
-            );
-            if glyph_button(
-                ui,
-                box_at(mid.right() - 25., mid.top() + 6., 23., 25.),
-                "stop",
-                "\u{e71a}",
-                "Stop",
-                p,
-            ) && let Some(flag) = &t.cancel
-            {
-                flag.store(true, Ordering::Relaxed)
-            }
+        let room = (r.width() - 2. * (self.toolbar_buttons[4].right() - x + 8.)).clamp(162., 382.);
+        let mid = Rect::from_center_size(tool.center(), vec2(room.min(245.), 40.));
+        self.progress_rect = Rect::from_center_size(tool.center(), vec2(room, 40.));
+        let t = &mut self.tabs[self.active];
+        if let Some(cancel) = &t.cancel {
+            t.activity
+                .show(ui, self.progress_rect, p, cancel, cfg.motion, t.id);
         } else if t.ready {
             ui.painter().rect_filled(mid, 5, p.gap.gamma_multiply(0.65));
             let hover =
@@ -385,26 +380,32 @@ impl App {
             if hover.clicked() {
                 cmds.push(Cmd::Quick)
             }
+            let left = mid.left() + 6.;
+            let width = mid.width() - 12.;
+            let title_rect = box_at(left, mid.top() + 1., width, 19.);
+            let mut title_job =
+                egui::text::LayoutJob::simple_singleline(t.name.clone(), bold(12.5), p.text);
+            title_job.wrap.max_width = width;
+            title_job.wrap.max_rows = 1;
+            title_job.wrap.break_anywhere = true;
+            let title = ui.painter().layout_job(title_job);
             let paint = ui.painter().with_clip_rect(mid);
-            paint.text(
-                pos2(mid.center().x, mid.top() + 10.),
-                Align2::CENTER_CENTER,
-                &t.name,
-                FontId::proportional(13.),
-                p.text,
-            );
+            paint.galley(title_rect.center() - title.size() / 2., title, p.text);
             let label = if t.refs.ahead + t.refs.behind > 0 {
                 format!("{}  ↑{} ↓{}", t.refs.branch, t.refs.ahead, t.refs.behind)
             } else {
                 t.refs.branch.clone()
             };
             paint.text(
-                pos2(mid.center().x, mid.top() + 28.),
+                pos2(mid.center().x, mid.top() + 29.),
                 Align2::CENTER_CENTER,
                 label,
-                FontId::proportional(12.),
+                FontId::proportional(11.5),
                 p.muted,
             );
+        }
+        if !t.busy() {
+            t.activity.completed(ui, mid, p, t.id);
         }
         let tabbar = box_at(x + 12., y + 84., r.width() - 55., 26.);
         surface(ui, tabbar, Color32::TRANSPARENT, "tabs", |ui| {
@@ -429,28 +430,42 @@ impl App {
                                     ui.data_mut(|d| d.insert_temp(key, tab.id));
                                 }
                             }
-                            let name = format!(
-                                "{}{}",
-                                if tab.busy() {
-                                    "↻  "
-                                } else if !tab.errors.is_empty() {
-                                    "!  "
-                                } else if !tab.changes.is_empty() {
-                                    "●  "
-                                } else {
-                                    ""
-                                },
-                                tab.name
-                            );
-                            ui.painter()
-                                .with_clip_rect(ui.clip_rect().intersect(body))
-                                .text(
-                                    rect.center(),
-                                    Align2::CENTER_CENTER,
-                                    name,
-                                    FontId::proportional(12.5),
-                                    if tab.errors.is_empty() { p.text } else { p.red },
+                            let mut name_area = body.shrink2(vec2(6., 0.));
+                            if tab.busy() {
+                                let compact = w < 194.;
+                                let status = tab.activity.tab_status(ui.ctx(), compact);
+                                let g = ui.painter().layout_no_wrap(status, bold(11.), p.blue);
+                                let pill = box_at(
+                                    body.right() - g.size().x - 12.,
+                                    rect.top() + 3.,
+                                    g.size().x + 10.,
+                                    18.,
                                 );
+                                ui.painter().rect_filled(pill, 5, p.select);
+                                ui.painter()
+                                    .galley(pill.center() - g.size() / 2., g, p.blue);
+                                name_area.max.x = pill.left() - 5.;
+                            }
+                            let mark = if !tab.errors.is_empty() {
+                                "!  "
+                            } else if !tab.changes.is_empty() {
+                                "●  "
+                            } else {
+                                ""
+                            };
+                            let color = if tab.errors.is_empty() { p.text } else { p.red };
+                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                format!("{mark}{}", tab.name),
+                                FontId::proportional(12.5),
+                                color,
+                            );
+                            job.wrap.max_width = name_area.width().max(1.);
+                            job.wrap.max_rows = 1;
+                            job.wrap.break_anywhere = true;
+                            let galley = ui.painter().layout_job(job);
+                            ui.painter()
+                                .with_clip_rect(ui.clip_rect().intersect(name_area))
+                                .galley(name_area.center() - galley.size() / 2., galley, color);
                             if resp.clicked() {
                                 cmds.push(Cmd::Activate(i))
                             }

@@ -5,6 +5,7 @@ param(
     [switch]$SkipTests,
     [switch]$SkipBuild,
     [switch]$SkipMsi,
+    [string]$BinaryPath,
     [string]$WixPath = 'wix.exe',
     [string]$OutputDir = (Join-Path $PSScriptRoot '..\dist')
 )
@@ -78,6 +79,8 @@ try {
         cargo test --locked --release
         if ($LASTEXITCODE) { throw 'Rust tests failed.' }
     }
+    if ($BinaryPath -and !$SkipBuild) { throw 'Use -SkipBuild with -BinaryPath to package an existing build.' }
+    if (!$BinaryPath) { $BinaryPath = 'target\release\RedGit.exe' }
     if (!$SkipBuild) {
         cargo build --locked --release --bin RedGit
         if ($LASTEXITCODE) { throw 'Release build failed.' }
@@ -95,8 +98,9 @@ try {
     $zipName = 'RedGit-Rust-win-x64.zip'
     $msiName = 'RedGit-Rust-Setup-x64.msi'
     try {
-        Copy-Item -LiteralPath 'target\release\RedGit.exe','LICENSE','README.md','THIRD-PARTY-NOTICES.txt' -Destination $stage
+        Copy-Item -LiteralPath $BinaryPath,'LICENSE','README.md','THIRD-PARTY-NOTICES.txt' -Destination $stage
         $exe = Get-Item -LiteralPath (Join-Path $stage 'RedGit.exe')
+        if ($exe.VersionInfo.ProductVersion -ne $version) { throw 'Cargo and executable versions differ. Rebuild before packaging.' }
         $reader = [IO.BinaryReader]::new($exe.OpenRead())
         try {
             $reader.BaseStream.Position = 0x3c

@@ -54,12 +54,30 @@ fn done(ui: &mut Ui) -> bool {
 
 impl App {
     pub(super) fn windows(&mut self, ctx: &Context) {
+        let owner = self.tabs[self.active].id;
+        Dialog::paint_exit(
+            ctx,
+            owner,
+            self.progress_rect,
+            self.cfg.motion
+                && self.dialog.is_none()
+                && self.confirm.is_none()
+                && self.popup.is_none(),
+        );
         if let Some(dialog) = &mut self.dialog {
-            if let Some(job) = dialog.show(ctx) {
+            if let Some(job) = dialog.show_at(
+                ctx,
+                owner,
+                self.dialog_anchor,
+                self.progress_rect,
+                self.cfg.motion,
+            ) {
                 self.cmds.push(Cmd::Run(job));
             }
             if dialog.closed {
                 self.dialog = None;
+                self.dialog_anchor = Rect::NOTHING;
+                ctx.request_repaint();
             }
             return;
         }

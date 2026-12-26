@@ -30,21 +30,27 @@ Mỗi tab giữ tối đa 64 bản chi tiết commit nhỏ và 16 diff lịch s�
 
 ## Kết quả thử cục bộ trên Windows x64
 
-Một lượt chạy Release với thin LTO, Git for Windows 2.56.1, Rust 1.100.1. Chạy lại bằng `cargo test --locked --release -- --nocapture`. Lượt này có 25 bài thử thư viện và 10 bài thử ứng dụng.
+Một lượt chạy Release 0.2.0 với thin LTO, Git for Windows 2.56.1, Rust 1.100.1. Chạy lại bằng `cargo test --locked --release -- --nocapture`. Lượt này có 33 bài thử thư viện và 18 bài thử ứng dụng.
 
 | Bài đo | Kết quả |
 | --- | ---: |
-| Chọn commit tới diff đầu, 8 lần chưa cache, trung vị | 54,32 ms |
-| Chọn lại, 16 lần đã cache, trung vị | 0,93 ms |
-| Dựng cây 12.478 thay đổi giả lập trong RAM, một lần | 1,16 ms |
+| Chọn commit tới diff đầu, 8 lần chưa cache, trung vị | 51,04 ms |
+| Chọn lại, 16 lần đã cache, trung vị | 0,88 ms |
+| Dựng cây 12.478 thay đổi giả lập trong RAM, một lần | 1,03 ms |
 | Chuyển tab tới khi tạo xong hình học, 20 lần, trung vị | 0,15 ms |
-| Lập chỉ mục diff 32.000 dòng, 12 lần, trung vị | 2,99 ms |
-| Working set tiến trình RedGit sau 650 ms, 3 lần mở repo RedGit | 84,7–84,9 MiB |
-| File thực thi Release, không gồm Git | 8.302.080 byte |
+| Lập chỉ mục diff 32.000 dòng, 12 lần, trung vị | 2,87 ms |
+| Working set bản 0.1.0 sau 650 ms, 3 lần mở repo RedGit | 84,7–84,9 MiB |
+| File thực thi Release, không gồm Git | 8.754.176 byte |
 
 Bài thử chuột trong `src/app/smoke.rs` tạo repo tạm 10 commit, mỗi commit sửa file cấu hình nhỏ. Nó gửi sự kiện con trỏ, chờ đúng revision và chuẩn bị hình học để vẽ. Không đo thời gian GPU, VSync hay màn hình thực. Bài đo đổi tab dùng một tab với dữ liệu giả lập và một tab repo tạm. Các số liệu này không so sánh trực tiếp với CaptureRenderedFrame của Avalonia. Working set đọc riêng trên EXE Windows khi mở checkout RedGit trong chế độ preview, không cộng các tiến trình Git con.
 
-Có thể tạo ảnh trực tiếp từ ứng dụng bằng `RedGit.exe D:\RedGit --preview D:\path\preview.png diff` với thư mục đầu ra đã tồn tại. Các chế độ gồm `history`, `changes`, `diff`, `dark`. Chế độ này chạy với cấu hình mặc định rồi tự thoát.
+Có thể tạo ảnh trực tiếp từ ứng dụng bằng `RedGit.exe D:\RedGit --preview D:\path\preview.png diff` với thư mục đầu ra đã tồn tại. Các chế độ gồm `history`, `changes`, `diff`, `dark`, `image`, `pull`, `push`. Chế độ này chạy với cấu hình mặc định rồi tự thoát.
+
+## Tương tác trong bản 0.2
+
+`src/app/compose.rs` tách tiêu đề và mô tả, giữ bản nháp theo tab. `src/app/progress.rs` hiển thị các giai đoạn do Git báo, thời gian và dữ liệu truyền. Luồng Git gộp cập nhật theo cửa sổ 40 ms. Hộp thoại trong `src/actions/dialog.rs` mở trong 165 ms, thu về tiến trình trong 210 ms hoặc trở về nút nguồn trong 128 ms khi hủy. Khi xác nhận, ứng dụng giải phóng hộp thoại và gửi lệnh ngay. Hình đang thu nhỏ không thể phát thêm lệnh.
+
+Bài thử `push_from_toolbar_to_progress_uses_local_remote` tạo remote cục bộ và pre-push hook có độ trễ. Bài thử bấm nút Push, nhấn Enter, mở tiến trình rồi đối chiếu commit tại hai đầu. Bài này không gửi dữ liệu đến dịch vụ từ xa.
 
 ## Kiểm tra tiếp
 

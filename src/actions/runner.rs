@@ -34,7 +34,7 @@ pub(super) fn git(dir: &Path, env: &[(String, String)]) -> Command {
 
 // Git updates progress with carriage returns and may emit multiple progress
 // phases. Keep both pipes draining even when the user has switched tabs.
-fn reader(mut stream: impl Read + Send + 'static, tx: mpsc::Sender<String>) {
+fn reader(mut stream: impl Read + Send + 'static, tx: mpsc::SyncSender<String>) {
     thread::spawn(move || {
         let mut buf = [0u8; 4096];
         let mut line = Vec::with_capacity(256);
@@ -64,22 +64,99 @@ fn reader(mut stream: impl Read + Send + 'static, tx: mpsc::Sender<String>) {
 }
 
 fn redact(s: &str) -> String {
-    if !s.contains('@') || !s.contains("://") {
-        return s.to_owned();
+    // Strip URL userinfo and query strings before a message reaches the UI,
+    // clipboard or operation log. Never forward authentication traces.
+    let lower = s.to_ascii_lowercase();
+    if s.len() >= 4096
+        || [
+            "authorization:",
+            "cookie:",
+            "private-token:",
+            "password=",
+            "access_token=",
+            "github_pat_",
+            "ghp_",
+            "gho_",
+            "ghs_",
+            "ghu_",
+            "ghr_",
+            "glpat-",
+        ]
+        .iter()
+        .any(|key| lower.contains(key))
+    {
+        return "[Private Git output hidden]".into();
     }
     let mut out = String::new();
     for part in s.split_inclusive(char::is_whitespace) {
-        if let Some((scheme, rest)) = part.split_once("://")
-            && let Some((_, host)) = rest.rsplit_once('@')
-        {
+        if let Some((scheme, rest)) = part.split_once("://") {
+            if rest.contains("://") {
+                return "[Private Git output hidden]".into();
+            }
+            let raw = rest.trim_end();
+            let authority = raw.split(['/', '?', '#']).next().unwrap_or_default();
+            let host = authority
+                .rsplit_once('@')
+                .map_or(authority, |(_, host)| host);
+            let path = raw[authority.len()..]
+                .split(['?', '#'])
+                .next()
+                .unwrap_or_default();
             out.push_str(scheme);
             out.push_str("://");
             out.push_str(host);
+            out.push_str(path);
+            out.push_str(&rest[raw.len()..]);
         } else {
             out.push_str(part);
         }
     }
-    out
+    // Trim terminal color/erase-line controls produced by transports and LFS.
+    let mut chars = out.chars().peekable();
+    let mut clean = String::with_capacity(out.len());
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.next_if_eq(&'[').is_some() {
+            for part in chars.by_ref() {
+                if ('@'..='~').contains(&part) {
+                    break;
+                }
+            }
+        } else if c == '\t' || !c.is_control() {
+            clean.push(c);
+        }
+    }
+    clean.trim_end().to_owned()
+}
+
+// Coalesce bursts without dropping their tail. A short-lived Git phase may
+// emit all its updates between two repaints, including the final transfer rate.
+#[derive(Default)]
+struct Report {
+    pending: VecDeque<String>,
+    sent: Option<Instant>,
+}
+
+impl Report {
+    fn push(&mut self, line: &str) {
+        if self.pending.len() == 8 {
+            self.pending.pop_front();
+        }
+        self.pending.push_back(line.to_owned());
+    }
+
+    fn flush(&mut self, emit: &mut impl FnMut(String), force: bool) {
+        if self.pending.is_empty()
+            || (!force
+                && self
+                    .sent
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(40)))
+        {
+            return;
+        }
+        emit(self.pending.make_contiguous().join("\n"));
+        self.pending.clear();
+        self.sent = Some(Instant::now());
+    }
 }
 
 fn stop(child: &mut Child) {
@@ -115,6 +192,53 @@ fn stash_id(dir: &Path, env: &[(String, String)]) -> Result<Option<String>, Stri
 }
 
 impl Job {
+    /// Human-readable destination, never the full command or stdin.
+    pub fn context(&self) -> String {
+        let Some(step) = self.steps.first() else {
+            return String::new();
+        };
+        let args = step.args.as_slice();
+        let label = match args {
+            [cmd, .., remote] if cmd == "fetch" => {
+                if remote == "--all" {
+                    "All remotes".into()
+                } else {
+                    remote.clone()
+                }
+            }
+            [cmd, .., remote, branch] if cmd == "pull" => format!("{remote}/{branch}"),
+            [cmd, .., remote, refs] if cmd == "push" => {
+                let (src, dst) = refs.split_once(':').unwrap_or((refs, refs));
+                let src = src.trim_start_matches("refs/heads/");
+                let dst = dst.trim_start_matches("refs/heads/");
+                if src == dst {
+                    format!("{remote}/{dst}")
+                } else {
+                    format!("{src} → {remote}/{dst}")
+                }
+            }
+            [cmd, .., url, _] if cmd == "clone" => {
+                let safe = redact(url);
+                let repo = safe
+                    .trim_end_matches(['/', '\\'])
+                    .rsplit(['/', '\\', ':'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches(".git");
+                if let Some(branch) = args.windows(2).find(|w| w[0] == "--branch") {
+                    format!("{repo} · {}", branch[1])
+                } else {
+                    repo.to_owned()
+                }
+            }
+            [cmd, action, remote, branch] if cmd == "lfs" && action == "push" => {
+                format!("{remote}/{branch}")
+            }
+            _ => String::new(),
+        };
+        redact(&label)
+    }
+
     pub fn run(
         &self,
         dir: &Path,
@@ -204,15 +328,16 @@ impl Step {
             let data = self.stdin.clone();
             thread::spawn(move || pipe.write_all(&data))
         });
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(128);
         reader(child.stdout.take().unwrap(), tx.clone());
         reader(child.stderr.take().unwrap(), tx);
         let mut output_done = false;
         let mut status = None;
         let mut ended = None;
         let tick = Duration::from_millis(12);
-        let mut next = Instant::now();
+        let mut report = Report::default();
         loop {
+            report.flush(progress, false);
             if output_done && status.is_some() {
                 break;
             }
@@ -243,10 +368,7 @@ impl Step {
                     if line.is_empty() {
                         continue;
                     }
-                    if Instant::now() >= next {
-                        progress(line.clone());
-                        next = Instant::now() + Duration::from_millis(40);
-                    }
+                    report.push(&line);
                     if log.len() >= 32 {
                         log.pop_front();
                     }
@@ -260,6 +382,7 @@ impl Step {
                 }
             }
         }
+        report.flush(progress, true);
         if !status.is_some_and(|s| s.success()) {
             return Err(if log.is_empty() {
                 format!("git {} failed", self.args[0])
@@ -274,5 +397,91 @@ impl Step {
                 .map_err(|e| format!("Could not write the Git input. {e}"))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_names_destinations_only() {
+        let context = |args: &[&str]| Job::from_step("Test", Step::cmd(args)).context();
+        assert_eq!(
+            context(&[
+                "push",
+                "--progress",
+                "upstream",
+                "refs/heads/work:refs/heads/main"
+            ]),
+            "work → upstream/main"
+        );
+        assert_eq!(
+            context(&[
+                "push",
+                "--progress",
+                "upstream",
+                "refs/heads/main:refs/heads/main"
+            ]),
+            "upstream/main"
+        );
+        assert_eq!(
+            context(&["pull", "--progress", "--rebase", "origin", "main"]),
+            "origin/main"
+        );
+        assert_eq!(
+            context(&["fetch", "--progress", "--prune", "--all"]),
+            "All remotes"
+        );
+        assert_eq!(
+            context(&[
+                "clone",
+                "--progress",
+                "--branch",
+                "dev",
+                "--",
+                "https://user:secret@example.invalid/owner/repo.git?secret",
+                "folder"
+            ]),
+            "repo · dev"
+        );
+        assert_eq!(
+            context(&["config", "--local", "user.email", "my@example.invalid"]),
+            ""
+        );
+    }
+
+    #[test]
+    fn reader_handles_carriage_returns_creds_and_unterminated_lines() {
+        let (tx, rx) = mpsc::sync_channel(32);
+        let bytes=&b"remote: Counting objects:  1% (2/200)\r\x1b[Kremote: Counting objects: 99% (198/200)\r\nTo https://user:secret@example.invalid/test?private=sensitive\nAuthorization: Basic private"[..];
+        reader(bytes, tx);
+        let lines = rx.iter().collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            vec![
+                "remote: Counting objects:  1% (2/200)",
+                "remote: Counting objects: 99% (198/200)",
+                "To https://example.invalid/test",
+                "[Private Git output hidden]"
+            ]
+        );
+    }
+
+    #[test]
+    fn burst_flush_keeps_last_phase_and_rate() {
+        let mut report = Report::default();
+        let mut updates = Vec::new();
+        let mut push = |s| updates.push(s);
+        report.push("Starting");
+        report.flush(&mut push, false);
+        for i in 0..100 {
+            report.push(&format!("Writing objects: {i}%"));
+        }
+        report.push("Writing objects: 100% (100/100), 2.5 MiB | 4 MiB/s, done.");
+        report.flush(&mut push, true);
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[1].lines().count(), 8);
+        assert!(updates[1].ends_with("4 MiB/s, done."));
     }
 }

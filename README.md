@@ -1,16 +1,31 @@
-# RedGit · Rust Preview
+# RedGit · Rust Preview 0.2.0
+
+[**Tải bộ cài Windows x64**](https://github.com/yangchangvu/RedGit/releases/download/v0.2.0-preview.1/RedGit-Rust-Setup-x64.msi) · [**Bản portable**](https://github.com/yangchangvu/RedGit/releases/download/v0.2.0-preview.1/RedGit-Rust-win-x64.zip) · [Thông tin bản thử nghiệm và SHA-256](https://github.com/yangchangvu/RedGit/releases/tag/v0.2.0-preview.1)
 
 Ứng dụng Git desktop cho Windows x64. Phần giao diện và xử lý của RedGit viết bằng Rust, dùng egui/eframe với OpenGL và gọi Git for Windows. Chương trình chạy trực tiếp, không cần cài .NET, Rust hay WebView.
 
 ## Chạy
 
-Cài Git for Windows và kiểm tra `git --version` trong PowerShell. Với chức năng Git LFS, máy cần thêm Git LFS. Bản này yêu cầu driver hỗ trợ OpenGL.
+Cài [Git for Windows](https://git-scm.com/downloads/win) và kiểm tra `git --version` trong PowerShell. Với chức năng Git LFS, máy cần thêm Git LFS. Bản này yêu cầu driver hỗ trợ OpenGL.
 
 - **Portable** — Giải nén `RedGit-Rust-win-x64.zip` vào thư mục có quyền ghi, giữ thư mục `data` bên cạnh `RedGit.exe` rồi mở ứng dụng.
 - **MSI** — Chạy `RedGit-Rust-Setup-x64.msi` để cài riêng cho tài khoản Windows hiện tại. Mở **RedGit Rust Preview** trong Start. Đây là bộ cài thử nghiệm chưa ký, có thư mục và mã nâng cấp riêng với RedGit 2026.26.2.
 - **Dòng lệnh** — Chạy `RedGit.exe D:\RedGit` hoặc kéo thư mục repo vào cửa sổ. Dùng `REDGIT_GIT` để chỉ định đường dẫn tuyệt đối đến Git khi cần. Dùng `REDGIT_DATA` để chỉ định thư mục cấu hình riêng.
 
 Khi mở lần đầu, chọn **Open repository**, **Clone** hoặc **Initialize**. **Import from Fork** lấy các đường dẫn checkout hợp lệ từ danh sách cục bộ của Fork.
+
+## Chuyển sang máy mới hoặc cài lại Windows
+
+1. Thoát ứng dụng sau khi Git chạy xong. Sao lưu riêng thư mục `%APPDATA%\gitVu` hoặc thư mục `data` của bản portable nếu cần giữ workspace, giao diện và các hồ sơ danh tính. Các tệp này có thể chứa thông tin riêng tư, không đưa lên repo.
+2. Đẩy các commit và nhánh cần giữ. Sao lưu cả checkout, kể cả thư mục ẩn `.git`, nếu cần giữ thay đổi chưa commit, stash, reflog, nhánh cục bộ hoặc `gitvu.account`. Worktree liên kết còn phụ thuộc vào thư mục Git chung của repo chính.
+3. Trên máy mới, cài Git for Windows trước rồi cài MSI hoặc giải nén ZIP ở trên. Nếu có sao lưu, khôi phục cấu hình đúng vị trí trước khi mở. Dùng **Ctrl+O** để mở lại repo nếu đường dẫn thay đổi. Đăng nhập lại bằng Git Credential Manager hoặc cấu hình SSH phù hợp. Tên và email commit không khôi phục quyền truy cập dịch vụ.
+
+## Thao tác trong bản 0.2
+
+- Trong cây file, nhấp vào tên thư mục để chọn. Nhấp đúp hoặc bấm mũi tên để đóng mở. Trong Local Changes, kiểm tra những đường dẫn đã chọn trước khi stage hoặc unstage.
+- Ô **Commit title** có bộ đếm 72 ký tự để tham khảo. Enter chuyển sang mô tả. Dán nội dung nhiều dòng vào ô tiêu đề để tách dòng đầu khỏi nội dung. Ctrl+Enter gửi commit.
+- Pull, Push và Fetch mở từ nút tương ứng. Khi xác nhận, hộp thoại thu vào giữa toolbar. Bấm vào tiến trình để xem đích, thời gian, đầu ra Git gần nhất và thông tin truyền dữ liệu nếu Git cung cấp. Phần trăm chỉ thuộc giai đoạn đang chạy. Khi Git im lặng, thời gian vẫn được cập nhật. Tắt hiệu ứng trong **Appearance → Reduce motion**.
+- [Be Vietnam Pro](https://fonts.google.com/specimen/Be+Vietnam+Pro) được nhúng trong EXE để hiển thị tiếng Việt, không cần cài phông riêng.
 
 ## Làm việc
 
@@ -57,4 +72,4 @@ cargo clippy --locked --release --all-targets --no-deps -- -D warnings
 
 Để tạo cả MSI, dùng PowerShell 7 và WiX 5. Chạy `.\build\Publish.ps1 -WixPath <đường-dẫn-wix.exe>`. Script kiểm tra rồi ghi gói vào `dist`, không tự cài đặt. Khi đổi dependency, chạy `.\build\Notices.ps1` sau khi build cho Windows để cập nhật danh sách thành phần.
 
-Xem [thiết kế và cách đo](DESIGN-RedGit.md), [giấy phép MIT](LICENSE) và [thành phần đóng gói](THIRD-PARTY-NOTICES.txt). Phiên bản Avalonia có tại commit `e305981c` trên nhánh dự phòng cục bộ `legacy/avalonia`. Bản mới giữ biểu tượng và cách bố trí của RedGit, vốn phát triển từ [SourceGit](https://github.com/sourcegit-org/sourcegit/tree/50d7101d461be04c6871f8fbe9a2ed53c7633689). [Fork](https://git-fork.com/) là tham khảo trải nghiệm thao tác.
+Xem [thiết kế và cách đo](DESIGN-RedGit.md), [giấy phép MIT](LICENSE) và [thành phần đóng gói](THIRD-PARTY-NOTICES.txt). Phiên bản Avalonia có tại commit `e305981c` trên nhánh [legacy/avalonia](https://github.com/yangchangvu/RedGit/tree/legacy/avalonia). Bản mới giữ biểu tượng và cách bố trí của RedGit, vốn phát triển từ [SourceGit](https://github.com/sourcegit-org/sourcegit/tree/50d7101d461be04c6871f8fbe9a2ed53c7633689). [Fork](https://git-fork.com/) là tham khảo trải nghiệm thao tác.

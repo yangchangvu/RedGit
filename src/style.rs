@@ -1,4 +1,4 @@
-use eframe::egui::*;
+use eframe::egui::{self, *};
 pub fn fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     let dir =
@@ -19,6 +19,28 @@ pub fn fonts(ctx: &Context) {
         }
         fonts.families.insert(family, list);
     }
+    // Keep the OS fonts as fallbacks for scripts outside the bundled family.
+    for (key, bytes, family) in [
+        (
+            "BeVietnamPro",
+            include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf").as_slice(),
+            FontFamily::Proportional,
+        ),
+        (
+            "BeVietnamPro-SemiBold",
+            include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf").as_slice(),
+            FontFamily::Name("bold".into()),
+        ),
+    ] {
+        fonts
+            .font_data
+            .insert(key.into(), FontData::from_static(bytes).into());
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .insert(0, key.to_owned());
+    }
     ctx.set_fonts(fonts);
 }
 pub fn setup(ctx: &Context, dark: bool, motion: bool) {
@@ -34,6 +56,7 @@ pub fn setup(ctx: &Context, dark: bool, motion: bool) {
     v.faint_bg_color = p.soft;
     v.override_text_color = Some(p.text);
     v.selection.bg_fill = p.select;
+    v.weak_text_color = Some(p.muted);
     v.selection.stroke = Stroke::new(1_f32, p.text);
     v.hyperlink_color = p.blue;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, p.line);
@@ -96,7 +119,7 @@ impl Palette {
             line: c(0xd5dce6, 0x393f49),
             hover: c(0xe7eff9, 0x313d4d),
             select: c(0xd5e5f8, 0x274668),
-            active: c(0x73b4ed, 0x245787),
+            active: c(0xbcdcff, 0x214f7d),
             blue: c(0x096ac9, 0x70b7ff),
             green: c(0x15823f, 0x60d593),
             red: c(0xc83540, 0xff8588),
@@ -107,6 +130,58 @@ impl Palette {
 pub fn text(ui: &Ui, pos: Pos2, align: Align2, s: &str, size: f32, c: Color32) -> Rect {
     ui.painter()
         .text(pos, align, s, FontId::proportional(size), c)
+}
+pub fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("bold".into()))
+}
+
+/// Center a single glyph by its ink, independent of baseline and descenders.
+pub fn initial(ui: &Ui, center: Pos2, label: &str, size: f32, color: Color32) {
+    let glyph = label
+        .trim()
+        .chars()
+        .next()
+        .and_then(|c| c.to_uppercase().next())
+        .unwrap_or('?');
+    let g = ui
+        .painter()
+        .layout_no_wrap(glyph.to_string(), bold(size), color);
+    paint_centered(ui, center, g, color);
+}
+fn paint_centered(ui: &Ui, center: Pos2, g: std::sync::Arc<Galley>, color: Color32) {
+    let bounds = if g.mesh_bounds.is_finite() {
+        g.mesh_bounds
+    } else {
+        g.rect
+    };
+    let pos = center - bounds.center().to_vec2();
+    let scale = ui.ctx().pixels_per_point();
+    ui.painter().galley(
+        pos2(
+            (pos.x * scale).round() / scale,
+            (pos.y * scale).round() / scale,
+        ),
+        g,
+        color,
+    );
+}
+pub fn avatar(ui: &Ui, center: Pos2, author: &str, email: &str, radius: f32) {
+    let colors = [
+        0x32659c, 0x8c4f8d, 0x00766f, 0x956011, 0x6251af, 0xa74762, 0x226c85,
+    ];
+    let key = if email.is_empty() { author } else { email };
+    let seed = key
+        .bytes()
+        .fold(17usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    let color = rgb(colors[seed % colors.len()]);
+    ui.painter().circle_filled(center, radius, color);
+    initial(
+        ui,
+        center,
+        author,
+        if radius > 12. { 21. } else { 10.5 },
+        Color32::WHITE,
+    );
 }
 pub fn icon(ui: &Ui, pos: Pos2, ch: &str, size: f32, c: Color32) {
     let pt = |x: f32, y: f32| pos + vec2(x, y) * (size / 16.);
@@ -193,13 +268,12 @@ pub fn icon(ui: &Ui, pos: Pos2, ch: &str, size: f32, c: Color32) {
         }
         _ => {}
     }
-    ui.painter().text(
-        pos,
-        Align2::CENTER_CENTER,
-        ch,
+    let glyph = ui.painter().layout_no_wrap(
+        ch.to_string(),
         FontId::new(size, FontFamily::Name("icons".into())),
         c,
     );
+    paint_centered(ui, pos, glyph, c);
 }
 pub fn clipped(ui: &Ui, rect: Rect, label: &str, color: Color32, bold: bool) -> Rect {
     let family = if bold {
@@ -207,15 +281,25 @@ pub fn clipped(ui: &Ui, rect: Rect, label: &str, color: Color32, bold: bool) -> 
     } else {
         FontFamily::Proportional
     };
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        label.replace(['\n', '\r'], " "),
+        FontId::new(13., family),
+        color,
+    );
+    job.wrap.max_width = rect.width().max(1.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    let pos = rect.left_center() - vec2(0., galley.size().y * 0.5);
+    let size = if galley.elided {
+        vec2(rect.width() + 1., galley.size().y)
+    } else {
+        galley.size()
+    };
     ui.painter()
         .with_clip_rect(ui.clip_rect().intersect(rect))
-        .text(
-            rect.left_center(),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::new(13., family),
-            color,
-        )
+        .galley(pos, galley, color);
+    Rect::from_min_size(pos, size)
 }
 pub fn surface<R>(
     ui: &mut Ui,

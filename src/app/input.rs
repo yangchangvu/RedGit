@@ -215,7 +215,7 @@ impl App {
         if !t.ready || t.busy() || t.page != Page::Local {
             return;
         }
-        if t.message.trim().is_empty() && !t.amend {
+        if t.message.trim().is_empty() && (!t.amend || !t.description.trim().is_empty()) {
             t.focus_message = true;
             self.toast("Enter a commit message.");
             return;
@@ -229,7 +229,7 @@ impl App {
         } else {
             Vec::new()
         };
-        let job = Job::commit_visible(t.message.clone(), t.amend, paths);
+        let job = Job::commit_visible(t.commit_text(), t.amend, paths);
         t.after_push = push;
         if t.hidden_staged {
             self.confirm=Some(("The Git index contains hidden files. Commit all staged changes, including those files?".into(),job));
@@ -263,6 +263,15 @@ impl App {
         {
             dialog.set_upstream(remote, branch);
         }
+        dialog.bind_owner(t.id);
+        self.dialog_anchor = match action {
+            Action::Fetch => self.toolbar_buttons[0],
+            Action::Pull => self.toolbar_buttons[1],
+            Action::Push => self.toolbar_buttons[2],
+            Action::Stash => self.toolbar_buttons[3],
+            Action::Branch => self.toolbar_buttons[4],
+            _ => Rect::NOTHING,
+        };
         self.dialog = Some(dialog);
     }
 
