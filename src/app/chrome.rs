@@ -174,7 +174,7 @@ impl App {
                     ui.close()
                 }
                 ui.separator();
-                ui.weak(format!("RedGit {} · Rust", env!("CARGO_PKG_VERSION")));
+                ui.weak(format!("RedGit {}", env!("CARGO_PKG_VERSION")));
             });
         });
         let drag = box_at(x + 345., y + 1., r.width() - 693., 31.);

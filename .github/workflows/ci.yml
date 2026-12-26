@@ -78,7 +78,14 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.6 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.7 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Căn chính giữa màn hình (`centered: true`) ngay khi khởi động thay vì lệch xuống theo vị trí mặc định của Windows.
+          - Đổi tên hiển thị ứng dụng & shortcut Start Menu gọn sạch thành **RedGit** (bỏ chữ Rust ở cuối).
+          - Hỗ trợ tìm kiếm nhanh trong Windows Search bằng cả từ khóa **`git`** (`Git - RedGit`) lẫn **`red`** (`RedGit`) và đăng ký `App Paths` cho `redgit`.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.6 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Bật đầy đủ backend **DirectX 12 & Vulkan (`wgpu`)** cho Windows (khắc phục lỗi không mở được ở bản 0.2.4/0.2.5), giúp hết hẳn chớp nháy khi rê chuột và kéo thả cửa sổ.
           - Hiển thị badge phiên bản (`v0.2.6`) ngay cạnh tiêu đề **RedGit** trên thanh tiêu đề.
@@ -123,6 +130,6 @@ jobs:
           Gói chưa ký Authenticode. Dùng `Get-FileHash` trong PowerShell để đối chiếu mã SHA-256 của tệp đã tải với `SHA256SUMS.txt`.
           INSTALL
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag "${flags[@]}" --title "RedGit Rust $GITHUB_REF_NAME" \
+            --verify-tag "${flags[@]}" --title "RedGit $GITHUB_REF_NAME" \
             --notes-file "$notes" \
             RedGit-Rust-Setup-x64.msi RedGit-Rust-win-x64.zip SHA256SUMS.txt

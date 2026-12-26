@@ -43,6 +43,7 @@ fn main() -> eframe::Result {
         vsync: true,
         multisampling: 0,
         persist_window: false,
+        centered: true,
         ..Default::default()
     };
     eframe::run_native(

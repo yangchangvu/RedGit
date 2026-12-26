@@ -62,7 +62,7 @@ fn inspect(json: &[u8], current: &str, filename: &str) -> Result<Option<Offer>, 
         .assets
         .into_iter()
         .find(|a| a.name == filename && a.browser_download_url == url && a.state == "uploaded")
-        .ok_or("The latest release has no matching RedGit Rust package.")?;
+        .ok_or("The latest release has no matching RedGit package.")?;
     if !(1..=LIMIT).contains(&asset.size)
         || !asset
             .digest
@@ -322,7 +322,7 @@ impl Updater {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        ui.strong(format!("RedGit Rust  {VERSION}"));
+        ui.strong(format!("RedGit  {VERSION}"));
         ui.add_space(4.);
         match self {
             Self::Pending(_, installing) => {

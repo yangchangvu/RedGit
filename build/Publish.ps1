@@ -38,13 +38,13 @@ function Assert-RedGitMsi([string]$Path, [string]$Version, [long]$ExeSize) {
     $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
     try {
         $checks = @{
-            "SELECT Value FROM Property WHERE Property='ProductName'" = 'RedGit Rust'
+            "SELECT Value FROM Property WHERE Property='ProductName'" = 'RedGit'
             "SELECT Value FROM Property WHERE Property='ProductVersion'" = $Version
             "SELECT Value FROM Property WHERE Property='UpgradeCode'" = '{E69D458D-41C4-4E12-A881-96CBFE874C09}'
             "SELECT Value FROM Property WHERE Property='ALLUSERS'" = ''
             "SELECT UpgradeCode FROM Upgrade WHERE ActionProperty='WIX_UPGRADE_DETECTED'" = '{E69D458D-41C4-4E12-A881-96CBFE874C09}'
             "SELECT DefaultDir FROM Directory WHERE Directory='INSTALLFOLDER'" = 'RedGit Rust'
-            "SELECT Name FROM Shortcut WHERE Shortcut='RedGitRustStart'" = 'RedGit Rust'
+            "SELECT Name FROM Shortcut WHERE Shortcut='RedGitRustStart'" = 'RedGit'
             "SELECT Target FROM Shortcut WHERE Shortcut='RedGitRustStart'" = '[#RedGitExe]'
             "SELECT Root FROM Registry WHERE Name='InstallDir'" = '1'
             "SELECT Value FROM Registry WHERE Name='InstallDir'" = '[INSTALLFOLDER]'
