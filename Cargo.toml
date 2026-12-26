@@ -1,6 +1,6 @@
 [package]
 name = "redgit"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 default-run = "RedGit"
@@ -16,6 +16,7 @@ serde_json = "1"
 image = { version="0.25", default-features=false, features=["png","ico","jpeg"] }
 rfd = "0.15"
 notify = "8.2"
+sha2 = "0.10"
 
 [profile.release]
 strip = true

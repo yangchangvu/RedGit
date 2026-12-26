@@ -1,6 +1,6 @@
-# RedGit · Rust Preview 0.2.1
+# RedGit · Rust 0.2.2
 
-[**Tải bộ cài Windows x64**](https://github.com/yangchangvu/RedGit/releases/download/v0.2.1-preview.1/RedGit-Rust-Setup-x64.msi) · [**Bản portable**](https://github.com/yangchangvu/RedGit/releases/download/v0.2.1-preview.1/RedGit-Rust-win-x64.zip) · [Thông tin bản thử nghiệm và SHA-256](https://github.com/yangchangvu/RedGit/releases/tag/v0.2.1-preview.1)
+[**Tải bộ cài Windows x64**](https://github.com/yangchangvu/RedGit/releases/latest/download/RedGit-Rust-Setup-x64.msi) · [**Bản portable**](https://github.com/yangchangvu/RedGit/releases/latest/download/RedGit-Rust-win-x64.zip) · [Ghi chú phát hành và SHA-256](https://github.com/yangchangvu/RedGit/releases/latest)
 
 Ứng dụng Git desktop cho Windows x64. Phần giao diện và xử lý của RedGit viết bằng Rust, dùng egui/eframe với OpenGL và gọi Git for Windows. Chương trình chạy trực tiếp, không cần cài .NET, Rust hay WebView.
 
@@ -9,10 +9,17 @@
 Cài [Git for Windows](https://git-scm.com/downloads/win) và kiểm tra `git --version` trong PowerShell. Với chức năng Git LFS, máy cần thêm Git LFS. Bản này yêu cầu driver hỗ trợ OpenGL. Từ 0.2.1, runtime C của Visual Studio được liên kết tĩnh để EXE chạy trên Windows mới cài mà không cần VCRUNTIME140.dll riêng.
 
 - **Portable** — Giải nén `RedGit-Rust-win-x64.zip` vào thư mục có quyền ghi, giữ thư mục `data` bên cạnh `RedGit.exe` rồi mở ứng dụng.
-- **MSI** — Chạy `RedGit-Rust-Setup-x64.msi` để cài riêng cho tài khoản Windows hiện tại. Mở **RedGit Rust Preview** trong Start. Đây là bộ cài thử nghiệm chưa ký, có thư mục và mã nâng cấp riêng với RedGit 2026.26.2.
+- **MSI** — Chạy `RedGit-Rust-Setup-x64.msi` để cài riêng cho tài khoản Windows hiện tại. Mở **RedGit Rust** trong Start. Bộ cài chưa ký Authenticode. Nó nâng cấp bản Rust Preview đã cài qua MSI và giữ riêng bản Avalonia 2026.26.2.
 - **Dòng lệnh** — Chạy `RedGit.exe D:\RedGit` hoặc kéo thư mục repo vào cửa sổ. Dùng `REDGIT_GIT` để chỉ định đường dẫn tuyệt đối đến Git khi cần. Dùng `REDGIT_DATA` để chỉ định thư mục cấu hình riêng.
 
 Khi mở lần đầu, chọn **Open repository**, **Clone** hoặc **Initialize**. **Import from Fork** lấy các đường dẫn checkout hợp lệ từ danh sách cục bộ của Fork.
+
+## Cập nhật từ GitHub Releases
+
+- Chọn **Help → Check for Updates**. Ứng dụng kiểm tra bản ổn định tại `yangchangvu/RedGit` khi bạn yêu cầu. Bản thử nghiệm không xuất hiện trong danh sách cập nhật này.
+- Với MSI, khi có bản mới, hoàn thành các lệnh Git và lưu bản nháp commit trước. Nhấn **Download, close and install** để tải gói, kiểm tra kích thước và SHA-256 theo thông tin GitHub, rồi mở Windows Installer. Sau khi cài xong, mở lại **RedGit Rust** từ Start.
+- Với bản portable, tải ZIP, giải nén vào thư mục mới và chuyển thư mục `data` sau khi thoát ứng dụng. Có thể tải trực tiếp các gói qua liên kết đầu trang nếu máy thiếu curl hoặc không kết nối được API GitHub.
+- Kiểm tra SHA-256 giúp phát hiện tệp tải lỗi. Gói và mã đối chiếu cùng đến từ GitHub, nên cần tin cậy tài khoản phát hành. Không có cập nhật tự động khi khởi động.
 
 ## Chuyển sang máy mới hoặc cài lại Windows
 
@@ -56,7 +63,7 @@ Khi mở lần đầu, chọn **Open repository**, **Clone** hoặc **Initialize
 
 Bản cài dùng `%APPDATA%\gitVu\redgit-rust.json`. Bản portable lưu ở `data`. Khi chưa có cấu hình Rust, ứng dụng đọc các trường tương thích trong `preference.json` cùng thư mục và quy tắc ẩn trong `gitvu.uistates`. Cấu hình cũ được giữ riêng. Đóng cửa sổ bình thường để lưu workspace và tùy chọn Rust.
 
-Đây là bản chuyển đổi đang phát triển. Chưa có tự cập nhật, Git Flow chuyên biệt, custom actions, công cụ AI, đầy đủ hệ thống dịch và mọi tùy chọn nâng cao của bản Avalonia. Chưa xác nhận đăng nhập dịch vụ thật, ký commit phần cứng, màn hình DPI hỗn hợp hoặc repo sản xuất rất lớn. Không chạy hai phiên bản cùng ghi trên một worktree. Các lệnh sửa lịch sử, xóa, discard và push có tác dụng thật.
+Bản Rust chưa có Git Flow chuyên biệt, custom actions, công cụ AI, đầy đủ hệ thống dịch và mọi tùy chọn nâng cao của bản Avalonia. Chưa xác nhận đăng nhập dịch vụ thật, ký commit phần cứng, màn hình DPI hỗn hợp hoặc repo sản xuất rất lớn. Không chạy hai phiên bản cùng ghi trên một worktree. Các lệnh sửa lịch sử, xóa, discard và push có tác dụng thật.
 
 ## Build và kiểm thử
 

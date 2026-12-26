@@ -167,6 +167,7 @@ impl App {
             });
             ui.menu_button("Help", |ui| {
                 menu_cmd(ui, "Keyboard shortcuts       F1", cmds, Cmd::Help);
+                menu_cmd(ui, "Check for Updates…", cmds, Cmd::Update);
                 if ui.button("RedGit on GitHub").clicked() {
                     ui.ctx()
                         .open_url(OpenUrl::new_tab("https://github.com/yangchangvu/RedGit"));

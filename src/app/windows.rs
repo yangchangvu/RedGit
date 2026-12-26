@@ -114,6 +114,7 @@ impl App {
             return;
         };
         let (title, width) = match view {
+            Popup::Update => ("Check for Updates", 410.),
             Popup::Preferences => ("Preferences", 430.),
             Popup::Workspace => ("Workspaces", 438.),
             Popup::Quick => ("Quick Launch", 562.),
@@ -124,6 +125,13 @@ impl App {
             Popup::Accounts => return,
         };
         let close = overlay(ctx, title, width, |ui| match view {
+            Popup::Update => self.updater.show(
+                ui,
+                self.tabs.iter().any(Tab::busy),
+                self.tabs
+                    .iter()
+                    .any(|t| !t.description.is_empty() || !t.message.is_empty()),
+            ),
             Popup::Quick => self.quick_window(ui),
             Popup::Workspace => self.workspace_window(ui),
             Popup::Preferences => self.preference_window(ui),
@@ -146,7 +154,7 @@ impl App {
             Popup::Help => shortcuts_window(ui, self.palette),
             Popup::Accounts => false,
         });
-        if close {
+        if close && !self.updater.installing() {
             self.popup = None;
             if view == Popup::Rebase {
                 ctx.data_mut(|d| {

@@ -24,7 +24,7 @@ foreach($line in ($lines -replace ' \(\*\)$','' | Sort-Object -Unique)){
     }
 }
 $output = @(
-    'RedGit Rust Preview / Windows x64'
+    'RedGit Rust / Windows x64'
     'Dependency versions and upstream license expressions'
     ''
     $items

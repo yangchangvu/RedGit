@@ -33,15 +33,21 @@ function Assert-PortableZip([string]$Path, [string]$Payload, [string[]]$Names) {
 }
 
 # OpenDatabase with mode zero only reads the MSI tables. It never runs the package.
-function Assert-PreviewMsi([string]$Path, [string]$Version, [long]$ExeSize) {
+function Assert-RedGitMsi([string]$Path, [string]$Version, [long]$ExeSize) {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
     try {
         $checks = @{
-            "SELECT Value FROM Property WHERE Property='ProductName'" = 'RedGit Rust Preview'
+            "SELECT Value FROM Property WHERE Property='ProductName'" = 'RedGit Rust'
             "SELECT Value FROM Property WHERE Property='ProductVersion'" = $Version
             "SELECT Value FROM Property WHERE Property='UpgradeCode'" = '{E69D458D-41C4-4E12-A881-96CBFE874C09}'
             "SELECT Value FROM Property WHERE Property='ALLUSERS'" = ''
+            "SELECT UpgradeCode FROM Upgrade WHERE ActionProperty='WIX_UPGRADE_DETECTED'" = '{E69D458D-41C4-4E12-A881-96CBFE874C09}'
+            "SELECT DefaultDir FROM Directory WHERE Directory='INSTALLFOLDER'" = 'RedGit Rust'
+            "SELECT Name FROM Shortcut WHERE Shortcut='RedGitRustStart'" = 'RedGit Rust'
+            "SELECT Target FROM Shortcut WHERE Shortcut='RedGitRustStart'" = '[#RedGitExe]'
+            "SELECT Root FROM Registry WHERE Name='InstallDir'" = '1'
+            "SELECT Value FROM Registry WHERE Name='InstallDir'" = '[INSTALLFOLDER]'
             "SELECT FileSize FROM File WHERE File='RedGitExe'" = [string]$ExeSize
         }
         foreach ($sql in $checks.Keys) {
@@ -54,6 +60,8 @@ function Assert-PreviewMsi([string]$Path, [string]$Version, [long]$ExeSize) {
                     $value = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(1))
                     $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($record)
                 }
+                # MSI stores directory and shortcut names as short|long.
+                if ($value -like '*|*') { $value = ($value -split '\|', 2)[1] }
                 if ($value -ne $checks[$sql]) { throw "Unexpected MSI value '$value' for $sql" }
             } finally {
                 $null = $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
@@ -90,6 +98,10 @@ try {
         throw 'Expected a numeric Cargo package version.'
     }
     $version = $Matches[1]
+    $release = (Get-Content -LiteralPath VERSION -Raw).Trim()
+    if ($release -cnotmatch '^(\d+\.\d+\.\d+)(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$' -or $Matches[1] -ne $version) {
+        throw 'VERSION must match the numeric Cargo version, optionally followed by a prerelease suffix.'
+    }
     $outputFolder = New-Item -ItemType Directory -Path $destination -Force
     if ($outputFolder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Choose a regular directory for packages.' }
     $stage = Join-Path $destination ('.stage-' + [Guid]::NewGuid().ToString('N'))
@@ -97,6 +109,7 @@ try {
     $names = @('RedGit.exe', 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.txt')
     $zipName = 'RedGit-Rust-win-x64.zip'
     $msiName = 'RedGit-Rust-Setup-x64.msi'
+    $hashName = 'SHA256SUMS.txt'
     try {
         Copy-Item -LiteralPath $BinaryPath,'LICENSE','README.md','THIRD-PARTY-NOTICES.txt' -Destination $stage
         $exe = Get-Item -LiteralPath (Join-Path $stage 'RedGit.exe')
@@ -125,9 +138,17 @@ try {
             $msi = Join-Path $stage $msiName
             & $wix build build/RedGit.wxs -arch x64 -d "ProductVersion=$version" -d "Payload=$stage" -pdbtype none -o $msi
             if ($LASTEXITCODE -or !(Test-Path -LiteralPath $msi)) { throw 'WiX MSI build failed.' }
-            Assert-PreviewMsi $msi $version $exe.Length
+            Assert-RedGitMsi $msi $version $exe.Length
             $packages += $msiName
         }
+        # Emit UTF-8 with LF so the release job and downloaded files can be
+        # checked with sha256sum on other platforms without any conversion.
+        $checksums = foreach ($name in ($packages | Sort-Object)) {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $stage $name) -Algorithm SHA256).Hash
+            "$($hash.ToLowerInvariant())  $name"
+        }
+        [IO.File]::WriteAllText((Join-Path $stage $hashName), ($checksums -join [char]10) + [char]10)
+        $packages += $hashName
         foreach ($name in $packages) {
             $final = Join-Path $destination $name
             [IO.File]::Move((Join-Path $stage $name), $final, $true)
@@ -135,7 +156,7 @@ try {
         }
     } finally {
         # Only clean the files this invocation created in its private staging directory.
-        foreach ($name in ($names + $zipName + $msiName)) {
+        foreach ($name in ($names + $zipName + $msiName + $hashName)) {
             $path = Join-Path $stage $name
             if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
         }

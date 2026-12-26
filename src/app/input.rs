@@ -354,6 +354,10 @@ impl App {
                     self.focus_query = true;
                     self.popup = Some(Popup::Quick);
                 }
+                Cmd::Update => {
+                    self.updater.check(ctx);
+                    self.popup = Some(Popup::Update);
+                }
                 Cmd::Help => self.popup = Some(Popup::Help),
                 Cmd::Log => self.popup = Some(Popup::Log),
                 Cmd::Stats => self.popup = Some(Popup::Stats),

@@ -25,6 +25,7 @@ mod input;
 mod local;
 mod progress;
 mod resolve;
+mod update;
 mod windows;
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Page {
@@ -453,6 +454,7 @@ fn repo_name(p: &Path) -> String {
 }
 
 enum Cmd {
+    Update,
     InteractiveRebase,
     Resolve(String),
     ImportFork,
@@ -485,6 +487,7 @@ enum Cmd {
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Popup {
+    Update,
     Rebase,
     Preferences,
     Accounts,
@@ -495,6 +498,7 @@ enum Popup {
     Stats,
 }
 pub(crate) struct App {
+    updater: update::Updater,
     resolver: Option<resolve::Resolver>,
     pool: Pool,
     cfg: Config,
@@ -567,6 +571,7 @@ impl App {
         };
         crate::style::setup(ctx, dark, cfg.motion);
         let mut app = Self {
+            updater: update::Updater::default(),
             resolver: None,
             pool: Pool::new(ctx.clone()),
             workspace,
@@ -611,6 +616,10 @@ impl App {
             let t = &mut app.tabs[app.active];
             if matches!(mode.as_str(), "changes" | "image") {
                 t.page = Page::Local
+            }
+            if mode == "updates" {
+                app.popup = Some(Popup::Update);
+                app.updater.check(ctx);
             }
             if mode == "diff" || mode == "dark" {
                 t.panel = Panel::Changes
@@ -989,7 +998,9 @@ impl App {
             return;
         };
         let tab = &self.tabs[self.active];
-        let ready = tab.ready && !tab.pending.iter().any(|b| *b);
+        let ready = (tab.ready || mode == "updates")
+            && !self.updater.pending()
+            && !tab.pending.iter().any(|b| *b);
         if !self.captured
             && ready
             && self.dialog.is_none()
@@ -1077,6 +1088,9 @@ impl eframe::App for App {
             self.theme = (dark, self.cfg.motion);
             self.palette = Palette::new(dark);
             crate::style::setup(ctx, dark, self.cfg.motion);
+        }
+        if self.updater.installing() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
         if ctx.input(|i| i.viewport().close_requested()) && self.tabs.iter().any(Tab::busy) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);

@@ -3,7 +3,7 @@ name: Windows Rust packages
 on:
   push:
     branches: [main]
-    tags: ['v*-preview.*']
+    tags: ['v*.*.*']
   pull_request:
   workflow_dispatch:
 
@@ -28,12 +28,12 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - name: Verify preview tag
+      - name: Verify release tag
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+-preview\.\d+$' -or "v$version" -ne $env:GITHUB_REF_NAME) {
-            throw 'The preview tag must match VERSION.'
+          if ("v$version" -cne $env:GITHUB_REF_NAME) {
+            throw 'The tag must match VERSION exactly. The packager also checks Cargo and the executable.'
           }
       - name: Install WiX into the runner temp directory
         run: dotnet tool install wix --version 5.0.2 --allow-roll-forward --tool-path "$env:RUNNER_TEMP\wix"
@@ -46,9 +46,10 @@ jobs:
           path: |
             dist/RedGit-Rust-win-x64.zip
             dist/RedGit-Rust-Setup-x64.msi
+            dist/SHA256SUMS.txt
 
-  publish-preview:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+  publish-release:
+    if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
     needs: test-package
     runs-on: ubuntu-latest
     permissions:
@@ -58,13 +59,41 @@ jobs:
         with:
           name: RedGit-Rust-win-x64
           path: dist
-      - name: Publish the verified Windows packages as a prerelease
+      - name: Verify the downloaded release assets
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Publish a stable release or a tagged prerelease
+        working-directory: dist
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd dist
-          sha256sum RedGit-Rust-Setup-x64.msi RedGit-Rust-win-x64.zip > SHA256SUMS.txt
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags=(--prerelease --latest=false)
+            intro="Bản thử nghiệm RedGit Rust cho Windows x64. Bộ cài dùng chung vị trí với bản Rust ổn định."
+          else
+            flags=(--latest)
+            intro="Bản ổn định RedGit Rust cho Windows x64."
+          fi
+          notes="$RUNNER_TEMP/release-notes.md"
+          printf '%s\n\n' "$intro" > "$notes"
+          if [[ "$GITHUB_REF_NAME" == v0.2.2 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          Đây là bản phát hành ổn định đầu tiên của RedGit viết bằng Rust. Giao diện dùng phông Be Vietnam Pro, hỗ trợ chọn cả thư mục và tách tiêu đề commit khỏi phần mô tả. Bấm vào tiến trình Git trên thanh công cụ để xem bước đang chạy, thời gian chờ và dữ liệu Git vừa gửi. Chọn **Help → Check for Updates** để kiểm tra bản ổn định mới từ GitHub Releases.
+
+          CHANGES
+          fi
+          cat >> "$notes" <<'INSTALL'
+          ### Cài đặt
+
+          1. Cài [Git for Windows](https://git-scm.com/download/win) và thoát RedGit Rust nếu ứng dụng đang chạy.
+          2. Chạy `RedGit-Rust-Setup-x64.msi` để cài cho tài khoản hiện tại. Tìm **RedGit Rust** trong menu Start. Bộ cài nâng cấp RedGit Rust Preview và giữ riêng bản Avalonia.
+          3. Nếu muốn dùng bản portable, hãy giải nén `RedGit-Rust-win-x64.zip` rồi chạy `RedGit.exe`. Giữ thư mục `data` của bạn khi cập nhật.
+
+          Gói chưa ký Authenticode. Dùng `Get-FileHash` trong PowerShell để đối chiếu mã SHA-256 của tệp đã tải với `SHA256SUMS.txt`.
+          INSTALL
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --prerelease --latest=false --title "RedGit Rust $GITHUB_REF_NAME" \
-            --notes "Windows x64. Install Git for Windows first, then run the MSI or extract the portable ZIP. Unsigned preview. Includes Be Vietnam Pro, folder selection, a separate commit title, animated dialogs and per-tab Git progress." \
+            --verify-tag "${flags[@]}" --title "RedGit Rust $GITHUB_REF_NAME" \
+            --notes-file "$notes" \
             RedGit-Rust-Setup-x64.msi RedGit-Rust-win-x64.zip SHA256SUMS.txt

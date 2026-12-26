@@ -1,0 +1,347 @@
+//! Manual, opt-in GitHub Releases checks. No repository paths or credentials leave RedGit.
+use super::*;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{fs, io::Write, process::Command, sync::mpsc, thread};
+
+const API: &str = "https://api.github.com/repos/yangchangvu/RedGit/releases/latest";
+const RELEASES: &str = "https://github.com/yangchangvu/RedGit/releases";
+const MSI: &str = "RedGit-Rust-Setup-x64.msi";
+const ZIP: &str = "RedGit-Rust-win-x64.zip";
+const LIMIT: usize = 64 * 1024 * 1024;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    prerelease: bool,
+    draft: bool,
+    assets: Vec<Asset>,
+}
+#[derive(Deserialize, Clone)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+    size: usize,
+    digest: Option<String>,
+    state: String,
+}
+#[derive(Clone)]
+pub(super) struct Offer {
+    version: String,
+    asset: Asset,
+}
+
+fn version(v: &str) -> Option<[u32; 3]> {
+    let mut pieces = v.split('.');
+    let mut numbers = [0; 3];
+    for num in &mut numbers {
+        let s = pieces.next()?;
+        if s.is_empty()
+            || !s.bytes().all(|c| c.is_ascii_digit())
+            || s.len() > 1 && s.starts_with('0')
+        {
+            return None;
+        }
+        *num = s.parse().ok()?;
+    }
+    pieces.next().is_none().then_some(numbers)
+}
+
+fn inspect(json: &[u8], current: &str, filename: &str) -> Result<Option<Offer>, String> {
+    let release: Release =
+        serde_json::from_slice(json).map_err(|_| "Invalid release information from GitHub.")?;
+    let tag = &release.tag_name;
+    if release.prerelease || release.draft {
+        return Err("This is not a published stable release.".into());
+    }
+    let v = tag.strip_prefix('v').ok_or("Missing release version.")?;
+    let newer = version(v).ok_or("Invalid release version.")?;
+    let url = format!("{RELEASES}/download/{tag}/{filename}");
+    let asset = release
+        .assets
+        .into_iter()
+        .find(|a| a.name == filename && a.browser_download_url == url && a.state == "uploaded")
+        .ok_or("The latest release has no matching RedGit Rust package.")?;
+    if !(1..=LIMIT).contains(&asset.size)
+        || !asset
+            .digest
+            .as_deref()
+            .and_then(|s| s.strip_prefix("sha256:"))
+            .is_some_and(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err("The GitHub asset has no valid size or SHA-256 digest.".into());
+    }
+    if newer <= version(current).ok_or("Invalid local version.")? {
+        return Ok(None);
+    }
+    Ok(Some(Offer {
+        version: v.to_string(),
+        asset,
+    }))
+}
+
+fn system(exe: &str) -> Result<PathBuf, String> {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or("Windows system directory unavailable.")?;
+    Ok(root.join("System32").join(exe))
+}
+
+fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new(system("curl.exe")?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let output = cmd
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--location",
+            "--max-redirs",
+            "5",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "90",
+            "--max-filesize",
+            &limit.to_string(),
+            "--user-agent",
+            concat!("RedGit/", env!("CARGO_PKG_VERSION")),
+            "--url",
+            url,
+        ])
+        .output()
+        .map_err(|_| "Windows curl.exe is unavailable. Open GitHub Releases instead.")?;
+    if !output.status.success() || output.stdout.len() > limit {
+        return Err("GitHub did not return a valid download. Retry later or open Releases.".into());
+    }
+    Ok(output.stdout)
+}
+
+fn verify(a: &Asset, bytes: &[u8]) -> Result<(), String> {
+    let hash = format!("sha256:{:x}", Sha256::digest(bytes));
+    if a.size != bytes.len()
+        || !a
+            .digest
+            .as_ref()
+            .is_some_and(|d| d.eq_ignore_ascii_case(&hash))
+    {
+        Err("Update verification failed. No installation was started.".into())
+    } else {
+        Ok(())
+    }
+}
+fn install(offer: &Offer) -> Result<(), String> {
+    if offer.asset.name != MSI || !installed() {
+        return Err("Use the portable package for this installation.".into());
+    }
+    let bytes = fetch(&offer.asset.browser_download_url, offer.asset.size)?;
+    verify(&offer.asset, &bytes)?;
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or("Cannot find LocalAppData.")?
+        .join("RedGit Rust/Updates");
+    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let file = base.join(format!("RedGit-{}-{stamp}.msi", offer.version));
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+        .map_err(|e| e.to_string())?;
+    out.write_all(&bytes)
+        .and_then(|_| out.sync_all())
+        .map_err(|e| e.to_string())?;
+    drop(out);
+    verify(&offer.asset, &fs::read(&file).map_err(|e| e.to_string())?)?;
+    // Windows Installer runs visibly and requires user confirmation.
+    Command::new(system("msiexec.exe")?)
+        .arg("/i")
+        .arg(&file)
+        .arg("/norestart")
+        .current_dir(base)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn installed() -> bool {
+    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        return false;
+    };
+    let expected = dir.join("Programs").join("RedGit Rust").join("RedGit.exe");
+    let Ok(path) = std::env::current_exe() else {
+        return false;
+    };
+    let (Ok(actual), Ok(target)) = (path.canonicalize(), expected.canonicalize()) else {
+        return false;
+    };
+    actual
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&target.to_string_lossy())
+        && !path.with_file_name("data").is_dir()
+}
+
+#[derive(Default)]
+pub(super) enum Updater {
+    #[default]
+    Idle,
+    Pending(mpsc::Receiver<Self>, bool),
+    Latest,
+    Available(Offer),
+    Started,
+    Failed(String),
+}
+
+impl Updater {
+    fn background(
+        &mut self,
+        ctx: &Context,
+        downloading: bool,
+        task: impl FnOnce() -> Result<Self, String> + Send + 'static,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        *self = Self::Pending(rx, downloading);
+        thread::spawn(move || {
+            let _ = tx.send(task().unwrap_or_else(Self::Failed));
+            ctx.request_repaint();
+        });
+    }
+    pub(super) fn check(&mut self, ctx: &Context) {
+        if matches!(self, Self::Pending(..)) {
+            return;
+        }
+        self.background(ctx, false, || {
+            let bytes = fetch(API, 2 * 1024 * 1024)?;
+            Ok(
+                match inspect(&bytes, VERSION, if installed() { MSI } else { ZIP })? {
+                    Some(o) => Self::Available(o),
+                    None => Self::Latest,
+                },
+            )
+        })
+    }
+    pub(super) fn pending(&self) -> bool {
+        matches!(self, Self::Pending(..))
+    }
+    pub(super) fn installing(&self) -> bool {
+        matches!(self, Self::Pending(_, true))
+    }
+    pub(super) fn show(&mut self, ui: &mut Ui, busy: bool, drafts: bool) -> bool {
+        if let Self::Pending(rx, _) = self {
+            match rx.try_recv() {
+                Ok(state) => *self = state,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    *self = Self::Failed("Update check interrupted.".into())
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        ui.strong(format!("RedGit Rust  {VERSION}"));
+        ui.add_space(4.);
+        match self {
+            Self::Pending(_, installing) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(if *installing {
+                        "Downloading and verifying the installer…"
+                    } else {
+                        "Checking GitHub Releases…"
+                    });
+                });
+            }
+            Self::Available(offer) => {
+                ui.label(format!("Version {} is available.", offer.version));
+                if offer.asset.name == MSI {
+                    ui.label("RedGit verifies the MSI, then closes and opens Windows Installer. Reopen RedGit from Start when setup finishes.");
+                    if busy {
+                        ui.label("Wait for running Git operations to finish.");
+                    }
+                    if drafts {
+                        ui.label("Save your commit drafts before installing.");
+                    }
+                    if ui
+                        .add_enabled(!busy && !drafts, Button::new("Download, close and install"))
+                        .clicked()
+                    {
+                        let next = offer.clone();
+                        self.background(ui.ctx(), true, move || {
+                            install(&next).map(|_| Self::Started)
+                        });
+                    }
+                } else {
+                    ui.label("Extract the ZIP to a new folder and keep your existing data folder.");
+                    ui.hyperlink_to("Download portable ZIP", &offer.asset.browser_download_url);
+                }
+            }
+            Self::Latest => {
+                ui.label("You have the latest stable version.");
+            }
+            Self::Failed(s) => {
+                ui.colored_label(ui.visuals().error_fg_color, s.as_str());
+                if ui.button("Retry").clicked() {
+                    self.check(ui.ctx())
+                }
+            }
+            Self::Started => {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                return true;
+            }
+            Self::Idle => self.check(ui.ctx()),
+        }
+        ui.add_space(6.);
+        ui.hyperlink_to("Open GitHub Releases", RELEASES);
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> serde_json::Value {
+        serde_json::json!({"tag_name":"v0.10.0","prerelease":false,"draft":false,"assets":[{"name":MSI,"state":"uploaded","size":3,
+            "browser_download_url":format!("{RELEASES}/download/v0.10.0/{MSI}"),"digest":format!("sha256:{:x}",Sha256::digest(b"msi"))}]})
+    }
+    #[test]
+    fn only_trusted_newer_stable_assets() {
+        let mut s = sample();
+        let read = |v: &serde_json::Value, ver: &str| inspect(v.to_string().as_bytes(), ver, MSI);
+        assert!(read(&s, "0.9.9").unwrap().is_some());
+        assert!(read(&s, "0.10.0").unwrap().is_none());
+        assert!(read(&s, "1.0.0").unwrap().is_none());
+        for bad in ["0.2", "1.0.0-alpha", "01.2.3", "-1.2.3", "1.0.0.0"] {
+            assert!(version(bad).is_none())
+        }
+        s["draft"] = true.into();
+        assert!(read(&s, "0.9.0").is_err());
+        s["draft"] = false.into();
+        s["prerelease"] = true.into();
+        assert!(read(&s, "0.9.0").is_err());
+        s["prerelease"] = false.into();
+        s["assets"][0]["browser_download_url"] = "https://example.org/test.msi".into();
+        assert!(read(&s, "0.9.0").is_err());
+    }
+    #[test]
+    fn corrupted_download_cannot_be_installed() {
+        let asset = inspect(sample().to_string().as_bytes(), "0.2.0", MSI)
+            .unwrap()
+            .unwrap()
+            .asset;
+        assert!(verify(&asset, b"msi").is_ok());
+        assert!(verify(&asset, b"bad").is_err());
+        assert!(verify(&asset, b"msi!").is_err());
+    }
+}

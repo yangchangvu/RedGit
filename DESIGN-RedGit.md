@@ -44,7 +44,7 @@ Một lượt chạy Release 0.2.0 với thin LTO, Git for Windows 2.56.1, Rust 
 
 Bài thử chuột trong `src/app/smoke.rs` tạo repo tạm 10 commit, mỗi commit sửa file cấu hình nhỏ. Nó gửi sự kiện con trỏ, chờ đúng revision và chuẩn bị hình học để vẽ. Không đo thời gian GPU, VSync hay màn hình thực. Bài đo đổi tab dùng một tab với dữ liệu giả lập và một tab repo tạm. Các số liệu này không so sánh trực tiếp với CaptureRenderedFrame của Avalonia. Working set đọc riêng trên EXE Windows khi mở checkout RedGit trong chế độ preview, không cộng các tiến trình Git con.
 
-Có thể tạo ảnh trực tiếp từ ứng dụng bằng `RedGit.exe D:\RedGit --preview D:\path\preview.png diff` với thư mục đầu ra đã tồn tại. Các chế độ gồm `history`, `changes`, `diff`, `dark`, `image`, `pull`, `push`. Chế độ này chạy với cấu hình mặc định rồi tự thoát.
+Có thể tạo ảnh trực tiếp từ ứng dụng bằng `RedGit.exe D:\RedGit --preview D:\path\preview.png diff` với thư mục đầu ra đã tồn tại. Các chế độ gồm `history`, `changes`, `diff`, `dark`, `image`, `pull`, `push`, `updates`. Chế độ này chạy với cấu hình mặc định rồi tự thoát.
 
 ## Tương tác trong bản 0.2
 
@@ -56,6 +56,10 @@ Bài thử `push_from_toolbar_to_progress_uses_local_remote` tạo remote cục 
 
 Bản 0.2.1 giữ giao diện của 0.2.0 và liên kết tĩnh runtime MSVC. File thực thi đo cục bộ là 8.887.296 byte. Khi kiểm tra bằng dumpbin /dependents, danh sách import trực tiếp không còn VCRUNTIME140.dll. Gói Windows vẫn cần Git for Windows và driver đồ họa hỗ trợ OpenGL.
 
+## Windows x64 0.2.2
+
+Trình cập nhật đọc metadata của bản ổn định mới nhất trên GitHub qua HTTPS bằng curl của Windows. Việc kiểm tra và tải chạy trên luồng nền. Bản MSI chỉ nhận đúng tệp của kho phát hành, kiểm tra kích thước cùng SHA-256 trước khi gọi Windows Installer. Bản portable mở đường dẫn ZIP. Bản cài và cấu hình người dùng lưu riêng. Khi phát hành, GitHub Actions kiểm thử, đóng gói, xác nhận SHA-256 và đặt tag ổn định làm Latest.
+
 ## Kiểm tra tiếp
 
-Cần thử repo thực có nhiều submodule, file LFS, nhiều nhánh, xác thực qua các dịch vụ từ xa, tiếp tục interactive rebase sau xung đột, DPI khác nhau và cài đặt trên Windows sạch. Bản thử chưa ký mã và chưa tự cập nhật. Xem README để biết giới hạn so với bản cũ.
+Cần thử repo thực có nhiều submodule, file LFS, nhiều nhánh, xác thực qua các dịch vụ từ xa, tiếp tục interactive rebase sau xung đột, DPI khác nhau và cài đặt trên Windows sạch. Bản Windows chưa ký mã, chỉ kiểm tra cập nhật khi người dùng yêu cầu. Xem README để biết giới hạn so với bản cũ.
