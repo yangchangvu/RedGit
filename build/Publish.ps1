@@ -76,13 +76,13 @@ try {
     git.exe --version
     if ($LASTEXITCODE) { throw 'Git for Windows is required.' }
     if (!$SkipTests) {
-        cargo test --locked --release
+        cargo test --locked --release --target x86_64-pc-windows-msvc
         if ($LASTEXITCODE) { throw 'Rust tests failed.' }
     }
     if ($BinaryPath -and !$SkipBuild) { throw 'Use -SkipBuild with -BinaryPath to package an existing build.' }
-    if (!$BinaryPath) { $BinaryPath = 'target\release\RedGit.exe' }
+    if (!$BinaryPath) { $BinaryPath = 'target\x86_64-pc-windows-msvc\release\RedGit.exe' }
     if (!$SkipBuild) {
-        cargo build --locked --release --bin RedGit
+        cargo build --locked --release --target x86_64-pc-windows-msvc --bin RedGit
         if ($LASTEXITCODE) { throw 'Release build failed.' }
     }
     $manifest = Get-Content -LiteralPath Cargo.toml -Raw

@@ -40,7 +40,7 @@ Một lượt chạy Release 0.2.0 với thin LTO, Git for Windows 2.56.1, Rust 
 | Chuyển tab tới khi tạo xong hình học, 20 lần, trung vị | 0,15 ms |
 | Lập chỉ mục diff 32.000 dòng, 12 lần, trung vị | 2,87 ms |
 | Working set bản 0.1.0 sau 650 ms, 3 lần mở repo RedGit | 84,7–84,9 MiB |
-| File thực thi Release, không gồm Git | 8.754.176 byte |
+| File thực thi Release 0.2.0, không gồm Git | 8.754.176 byte |
 
 Bài thử chuột trong `src/app/smoke.rs` tạo repo tạm 10 commit, mỗi commit sửa file cấu hình nhỏ. Nó gửi sự kiện con trỏ, chờ đúng revision và chuẩn bị hình học để vẽ. Không đo thời gian GPU, VSync hay màn hình thực. Bài đo đổi tab dùng một tab với dữ liệu giả lập và một tab repo tạm. Các số liệu này không so sánh trực tiếp với CaptureRenderedFrame của Avalonia. Working set đọc riêng trên EXE Windows khi mở checkout RedGit trong chế độ preview, không cộng các tiến trình Git con.
 
@@ -51,6 +51,10 @@ Có thể tạo ảnh trực tiếp từ ứng dụng bằng `RedGit.exe D:\RedG
 `src/app/compose.rs` tách tiêu đề và mô tả, giữ bản nháp theo tab. `src/app/progress.rs` hiển thị các giai đoạn do Git báo, thời gian và dữ liệu truyền. Luồng Git gộp cập nhật theo cửa sổ 40 ms. Hộp thoại trong `src/actions/dialog.rs` mở trong 165 ms, thu về tiến trình trong 210 ms hoặc trở về nút nguồn trong 128 ms khi hủy. Khi xác nhận, ứng dụng giải phóng hộp thoại và gửi lệnh ngay. Hình đang thu nhỏ không thể phát thêm lệnh.
 
 Bài thử `push_from_toolbar_to_progress_uses_local_remote` tạo remote cục bộ và pre-push hook có độ trễ. Bài thử bấm nút Push, nhấn Enter, mở tiến trình rồi đối chiếu commit tại hai đầu. Bài này không gửi dữ liệu đến dịch vụ từ xa.
+
+## Windows x64 0.2.1
+
+Bản 0.2.1 giữ giao diện của 0.2.0 và liên kết tĩnh runtime MSVC. File thực thi đo cục bộ là 8.887.296 byte. Khi kiểm tra bằng dumpbin /dependents, danh sách import trực tiếp không còn VCRUNTIME140.dll. Gói Windows vẫn cần Git for Windows và driver đồ họa hỗ trợ OpenGL.
 
 ## Kiểm tra tiếp
 

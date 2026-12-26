@@ -1,12 +1,12 @@
-# RedGit · Rust Preview 0.2.0
+# RedGit · Rust Preview 0.2.1
 
-[**Tải bộ cài Windows x64**](https://github.com/yangchangvu/RedGit/releases/download/v0.2.0-preview.1/RedGit-Rust-Setup-x64.msi) · [**Bản portable**](https://github.com/yangchangvu/RedGit/releases/download/v0.2.0-preview.1/RedGit-Rust-win-x64.zip) · [Thông tin bản thử nghiệm và SHA-256](https://github.com/yangchangvu/RedGit/releases/tag/v0.2.0-preview.1)
+[**Tải bộ cài Windows x64**](https://github.com/yangchangvu/RedGit/releases/download/v0.2.1-preview.1/RedGit-Rust-Setup-x64.msi) · [**Bản portable**](https://github.com/yangchangvu/RedGit/releases/download/v0.2.1-preview.1/RedGit-Rust-win-x64.zip) · [Thông tin bản thử nghiệm và SHA-256](https://github.com/yangchangvu/RedGit/releases/tag/v0.2.1-preview.1)
 
 Ứng dụng Git desktop cho Windows x64. Phần giao diện và xử lý của RedGit viết bằng Rust, dùng egui/eframe với OpenGL và gọi Git for Windows. Chương trình chạy trực tiếp, không cần cài .NET, Rust hay WebView.
 
 ## Chạy
 
-Cài [Git for Windows](https://git-scm.com/downloads/win) và kiểm tra `git --version` trong PowerShell. Với chức năng Git LFS, máy cần thêm Git LFS. Bản này yêu cầu driver hỗ trợ OpenGL.
+Cài [Git for Windows](https://git-scm.com/downloads/win) và kiểm tra `git --version` trong PowerShell. Với chức năng Git LFS, máy cần thêm Git LFS. Bản này yêu cầu driver hỗ trợ OpenGL. Từ 0.2.1, runtime C của Visual Studio được liên kết tĩnh để EXE chạy trên Windows mới cài mà không cần VCRUNTIME140.dll riêng.
 
 - **Portable** — Giải nén `RedGit-Rust-win-x64.zip` vào thư mục có quyền ghi, giữ thư mục `data` bên cạnh `RedGit.exe` rồi mở ứng dụng.
 - **MSI** — Chạy `RedGit-Rust-Setup-x64.msi` để cài riêng cho tài khoản Windows hiện tại. Mở **RedGit Rust Preview** trong Start. Đây là bộ cài thử nghiệm chưa ký, có thư mục và mã nâng cấp riêng với RedGit 2026.26.2.
@@ -63,10 +63,10 @@ Bản cài dùng `%APPDATA%\gitVu\redgit-rust.json`. Bản portable lưu ở `da
 Dùng Rust stable MSVC, Visual Studio C++ Build Tools, Windows SDK và Git. Chạy từ thư mục gốc.
 
 ```powershell
-cargo build --locked --release
-cargo test --locked --release
-cargo clippy --locked --release --all-targets --no-deps -- -D warnings
-.\target\release\RedGit.exe .
+cargo build --locked --release --target x86_64-pc-windows-msvc
+cargo test --locked --release --target x86_64-pc-windows-msvc
+cargo clippy --locked --release --target x86_64-pc-windows-msvc --all-targets --no-deps -- -D warnings
+.\target\x86_64-pc-windows-msvc\release\RedGit.exe .
 .\build\Publish.ps1 -SkipMsi
 ```
 
