@@ -1,0 +1,51 @@
+# Thiết kế RedGit Rust
+
+## Từ bản Avalonia sang Rust
+
+Phiên bản tham chiếu ở `e305981c` dựa trên SourceGit 2026.26. Bản Rust giữ bố cục RedGit, biểu tượng, phím tắt chính và cách lưu danh tính bằng include tương đối. Cấu hình Rust được tách khỏi dữ liệu trước đây, có trình nhập một chiều. Lịch sử Git vẫn giữ các phiên bản cũ.
+
+Giao diện vẽ trực tiếp với egui/eframe, dùng glow và OpenGL trên Windows. GPU nhận dữ liệu hình học đã chuẩn bị từ CPU. Không có lớp web, IPC tới một tiến trình UI khác hoặc runtime .NET trong gói chạy. Git for Windows xử lý giao thức, cấu hình, index, hooks, xác thực và các lệnh sửa repo. Có thể đặt biến môi trường `REDGIT_GIT` khi cần một bản Git cụ thể. Mặc định, luồng đọc ưu tiên bản Git thực trong thư mục ucrt64 hoặc mingw64 của bản cài tìm thấy, luồng ghi dùng Git trên PATH.
+
+Đã tham khảo cách giới hạn phạm vi danh tính và phân loại sự kiện trong [GitComet](https://github.com/Auto-Explore/GitComet/tree/af8dcda477bd7a5d468dc9da4f906a68531950d6). Mỗi tab của RedGit có trạng thái và tiến trình ghi riêng. Thông tin tài khoản tạm áp dụng qua các biến cấu hình Git của tiến trình con. Việc này giúp giữ tác giả gốc khi cherry-pick và amend.
+
+## Mã nguồn
+
+| Vùng | Trách nhiệm |
+| --- | --- |
+| `src/app.rs`, `src/app/` | Trạng thái tab, sự kiện, workspace, bảng lịch sử, file, xử lý xung đột, phím tắt và hộp thoại |
+| `src/style.rs` | Phông Windows, palette, thanh chia, vùng bấm, hover và thiết lập chuyển động |
+| `src/engine.rs` | Đọc status, refs, lịch sử, commit, tree, blame và diff. Dùng trường phân tách NUL cho đường dẫn |
+| `src/worker.rs` | Năm luồng đọc, hợp nhất yêu cầu còn chờ, watcher, gửi kết quả và đánh thức UI |
+| `src/actions/` | Tạo tham số có kiểu, chạy Git, theo dõi tiến trình, dừng, interactive rebase |
+| `src/diff/`, `src/images.rs` | Lập chỉ mục dòng, ghép hai cột, highlight, chọn văn bản, patch từng hunk và ảnh trước/sau |
+| `src/identity.rs`, `src/config.rs` | Tài khoản, khôi phục từ reflog, lưu workspace, thư mục portable, nhập cấu hình |
+
+## Hiệu năng và chuyển động
+
+Khi chọn commit, RedGit lấy metadata cùng danh sách file bằng một lần gọi Git. Chỉ tải nội dung file khi cần. Mỗi nhóm truy vấn có số thứ tự riêng cho từng tab. Yêu cầu còn chờ bị thay thế khi chọn mục mới. Lệnh đọc đang chạy có thể hoàn thành nhưng kết quả đã lỗi thời không được đưa vào UI.
+
+Mỗi tab giữ tối đa 64 bản chi tiết commit nhỏ và 16 diff lịch sử dưới 256 KiB mỗi bản đầu vào. Sau khi chuột dừng trên một commit khoảng 85 ms, ứng dụng có thể đọc trước chi tiết và diff đầu. Không tái sử dụng cache lịch sử cho index và working tree. Watcher gộp sự kiện trong khoảng 240 ms. Các lệnh stage, unstage và thao tác hunk thông thường chỉ làm mới trạng thái file. Danh sách commit, file và dòng diff chỉ dựng phần đang hiển thị.
+
+Để thêm hiệu ứng, dùng ID gắn với tab và phần tử, lấy tiến độ từ `ctx.animate_bool` như chỉ báo Changes trong `src/app/history.rs`, rồi vẽ bằng painter. Cập nhật lựa chọn ở lần nhận input, để chuyển động theo sau. Ưu tiên di chuyển nét vẽ hoặc đổi màu, giữ vùng nhận chuột ổn định. Dùng chung thời lượng trong `style::setup` để tôn trọng Reduce motion. Tránh vòng lặp render liên tục khi không có dữ liệu hoặc chuyển động.
+
+## Kết quả thử cục bộ trên Windows x64
+
+Một lượt chạy Release với thin LTO, Git for Windows 2.56.1, Rust 1.100.1. Chạy lại bằng `cargo test --locked --release -- --nocapture`. Lượt này có 25 bài thử thư viện và 10 bài thử ứng dụng.
+
+| Bài đo | Kết quả |
+| --- | ---: |
+| Chọn commit tới diff đầu, 8 lần chưa cache, trung vị | 54,32 ms |
+| Chọn lại, 16 lần đã cache, trung vị | 0,93 ms |
+| Dựng cây 12.478 thay đổi giả lập trong RAM, một lần | 1,16 ms |
+| Chuyển tab tới khi tạo xong hình học, 20 lần, trung vị | 0,15 ms |
+| Lập chỉ mục diff 32.000 dòng, 12 lần, trung vị | 2,99 ms |
+| Working set tiến trình RedGit sau 650 ms, 3 lần mở repo RedGit | 84,7–84,9 MiB |
+| File thực thi Release, không gồm Git | 8.302.080 byte |
+
+Bài thử chuột trong `src/app/smoke.rs` tạo repo tạm 10 commit, mỗi commit sửa file cấu hình nhỏ. Nó gửi sự kiện con trỏ, chờ đúng revision và chuẩn bị hình học để vẽ. Không đo thời gian GPU, VSync hay màn hình thực. Bài đo đổi tab dùng một tab với dữ liệu giả lập và một tab repo tạm. Các số liệu này không so sánh trực tiếp với CaptureRenderedFrame của Avalonia. Working set đọc riêng trên EXE Windows khi mở checkout RedGit trong chế độ preview, không cộng các tiến trình Git con.
+
+Có thể tạo ảnh trực tiếp từ ứng dụng bằng `RedGit.exe D:\RedGit --preview D:\path\preview.png diff` với thư mục đầu ra đã tồn tại. Các chế độ gồm `history`, `changes`, `diff`, `dark`. Chế độ này chạy với cấu hình mặc định rồi tự thoát.
+
+## Kiểm tra tiếp
+
+Cần thử repo thực có nhiều submodule, file LFS, nhiều nhánh, xác thực qua các dịch vụ từ xa, tiếp tục interactive rebase sau xung đột, DPI khác nhau và cài đặt trên Windows sạch. Bản thử chưa ký mã và chưa tự cập nhật. Xem README để biết giới hạn so với bản cũ.

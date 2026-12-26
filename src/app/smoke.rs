@@ -1,0 +1,225 @@
+//! Headless mouse and keyboard checks exercise the same layout used on Windows.
+use super::*;
+use std::{fs, process::Command, thread};
+fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
+    let input = RawInput {
+        screen_rect: Some(box_at(0., 0., 1280., 720.)),
+        events,
+        ..Default::default()
+    };
+    let painted = ctx.run(input, |ctx| {
+        app.receive(ctx);
+        app.shortcuts(ctx);
+        CentralPanel::default()
+            .frame(Frame::NONE)
+            .show(ctx, |ui| app.content(ui, ui.max_rect()));
+        app.dispatch(ctx);
+    });
+    assert!(
+        !ctx.tessellate(painted.shapes, painted.pixels_per_point)
+            .is_empty()
+    );
+}
+fn click(app: &mut App, ctx: &Context, x: f32, y: f32) {
+    let pos = pos2(x, y);
+    frame(app, ctx, vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        frame(
+            app,
+            ctx,
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }],
+        )
+    }
+    frame(app, ctx, vec![]);
+}
+fn until(app: &mut App, ctx: &Context, check: impl Fn(&Tab) -> bool) {
+    let start = Instant::now();
+    loop {
+        frame(app, ctx, vec![]);
+        let t = &app.tabs[app.active];
+        if check(t) {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(9),
+            "Timeout. {:?} {}",
+            t.pending,
+            t.errors
+        );
+        thread::sleep(Duration::from_millis(1))
+    }
+}
+#[test]
+fn desktop_mouse_git_and_cache() {
+    let root = std::env::temp_dir().join(format!(
+        "redgit-ui-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new(redgit::read_git_exe())
+            .current_dir(&root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("none"))
+            .args([
+                "-c",
+                "user.name=UI Test",
+                "-c",
+                "user.email=ui@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?} {:?} {:?} {:?}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    for i in 0..10 {
+        fs::write(
+            root.join("app.ini"),
+            format!(
+                "[workspace]\nrevision = {i}\nlayout = compact\n#{}\n",
+                "x".repeat(i)
+            ),
+        )
+        .unwrap();
+        git(&["add", "app.ini"]);
+        git(&["commit", "-m", &format!("Commit {i}")]);
+    }
+    fs::write(
+        root.join("app.ini"),
+        "[workspace]\nrevision = 11\nlayout = compact\n",
+    )
+    .unwrap();
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![root.clone()], None);
+    until(&mut app, &ctx, |t| {
+        t.detail.is_some() && t.changes.len() == 1 && !t.pending[2]
+    });
+    click(&mut app, &ctx, 380., 461.);
+    assert!(app.tabs[0].panel == Panel::Changes);
+    until(&mut app, &ctx, |t| t.view.is_some());
+    let mut cold = vec![];
+    let mut warm = vec![];
+    for pass in 0..3 {
+        for i in 1..=8 {
+            let sha = app.tabs[0].commits[i].sha.clone();
+            let now = Instant::now();
+            click(&mut app, &ctx, 427., 150. + 24. * i as f32);
+            assert_eq!(app.tabs[0].sha, sha);
+            until(&mut app, &ctx, |t| {
+                t.file.as_ref().is_some_and(|f| f.sha == sha) && t.view.is_some()
+            });
+            let ms = now.elapsed().as_secs_f64() * 1000.;
+            if pass == 0 {
+                cold.push(ms)
+            } else {
+                warm.push(ms)
+            }
+        }
+    }
+    for (label, mut t) in [("uncached", cold), ("cached", warm)] {
+        t.sort_by(f64::total_cmp);
+        println!(
+            "selection → diff ({label}, n={}): median {:.2} ms, max {:.2} ms",
+            t.len(),
+            (t[t.len() / 2 - 1] + t[t.len() / 2]) / 2.,
+            t.last().unwrap()
+        );
+    }
+    let older = app.tabs[0].commits[6].sha.clone();
+    let newer = app.tabs[0].commits[1].sha.clone();
+    app.tabs[0].select(&app.pool, format!("{older}..{newer}"));
+    until(&mut app, &ctx, |t| t.view.is_some());
+    assert_eq!(
+        app.tabs[0].detail.as_ref().unwrap().changes[0].path,
+        "app.ini"
+    );
+    assert_eq!(
+        app.tabs[0].file.as_ref().unwrap().sha,
+        format!("{older}..{newer}")
+    );
+    app.tabs[0].detail_cache.clear();
+    app.tabs[0].cache.clear();
+    for i in 0..9 {
+        let sha = app.tabs[0].commits[i].sha.clone();
+        app.tabs[0].select(&app.pool, sha);
+    }
+    until(&mut app, &ctx, |t| t.view.is_some());
+    assert_eq!(app.tabs[0].detail.as_ref().unwrap().message, "Commit 1");
+    click(&mut app, &ctx, 103., 163.);
+    assert!(app.tabs[0].page == Page::Local);
+    click(&mut app, &ctx, 346., 191.);
+    until(&mut app, &ctx, |t| t.view.is_some());
+    assert!(app.tabs[0].selected.contains("app.ini"));
+    assert!(
+        !app.tabs[0].busy(),
+        "A single selection must not stage the file"
+    );
+    click(&mut app, &ctx, 500., 164.);
+    until(&mut app, &ctx, |t| !t.busy() && t.changes[0].index == 'M');
+    click(&mut app, &ctx, 1254., 96.);
+    assert_eq!(app.tabs.len(), 2);
+    let tab = &mut app.tabs[1];
+    tab.ready = true;
+    tab.name = "Large repository".into();
+    tab.page = Page::Local;
+    tab.changes = (0..12478)
+        .map(|i| Change {
+            path: format!("assets/scene-{:03}/item-{i:05}.bin", i / 240),
+            index: ' ',
+            worktree: '?',
+            ..Default::default()
+        })
+        .collect();
+    let start = Instant::now();
+    tab.rebuild(true);
+    println!("12,478 tree rows: {:?}", start.elapsed());
+    let mut times = vec![];
+    for i in 0..24 {
+        let now = Instant::now();
+        app.cmds.push(Cmd::Activate(i % 2));
+        app.dispatch(&ctx);
+        frame(&mut app, &ctx, vec![]);
+        if i >= 4 {
+            times.push(now.elapsed().as_secs_f64() * 1000.)
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    println!(
+        "tab switch → tessellation n=20: median {:.2} ms, max {:.2} ms",
+        (times[9] + times[10]) / 2.,
+        times.last().unwrap()
+    );
+    click(&mut app, &ctx, 100., 96.);
+    assert_eq!(app.active, 0);
+    assert!(app.tabs[0].page == Page::Local);
+    click(&mut app, &ctx, 98., 189.);
+    assert!(
+        app.tabs[0].page == Page::History,
+        "err {} active {} popup {} modal {}",
+        app.tabs[0].errors,
+        app.active,
+        app.popup.is_some(),
+        app.dialog.is_some()
+    );
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
+}

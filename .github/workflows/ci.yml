@@ -1,0 +1,40 @@
+name: Windows Rust packages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-package:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Install WiX into the runner temp directory
+        run: dotnet tool install wix --version 5.0.2 --allow-roll-forward --tool-path "$env:RUNNER_TEMP\wix"
+      - name: Test, build and verify the portable ZIP and MSI
+        run: .\build\Publish.ps1 -WixPath "$env:RUNNER_TEMP\wix\wix.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RedGit-Rust-win-x64
+          if-no-files-found: error
+          path: |
+            dist/RedGit-Rust-win-x64.zip
+            dist/RedGit-Rust-Setup-x64.msi

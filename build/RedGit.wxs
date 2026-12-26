@@ -1,0 +1,36 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="RedGit Rust Preview" Manufacturer="Red" Version="$(var.ProductVersion)"
+           UpgradeCode="E69D458D-41C4-4E12-A881-96CBFE874C09" Language="1033" Scope="perUser">
+    <!-- Independent upgrade family and install location. Never replace the Avalonia client. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer RedGit Rust Preview is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
+    <Icon Id="RedGitRust.ico" SourceFile="assets\RedGit.ico" />
+    <Property Id="ARPPRODUCTICON" Value="RedGitRust.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/yangchangvu/RedGit" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="RedGit Rust Preview">
+          <Component Id="RedGitRust" Guid="BAFF419A-82B1-4447-A7D5-5750FF011E55">
+            <RegistryValue Root="HKCU" Key="Software\Red\RedGitRustPreview" Name="InstallDir"
+                           Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+            <File Id="RedGitExe" Source="$(var.Payload)\RedGit.exe" />
+            <File Id="Notices" Source="$(var.Payload)\THIRD-PARTY-NOTICES.txt" />
+            <File Id="Readme" Source="$(var.Payload)\README.md" />
+            <File Id="License" Source="$(var.Payload)\LICENSE" />
+            <Shortcut Id="RedGitRustStart" Directory="ProgramMenuFolder" Name="RedGit Rust Preview"
+                      Target="[#RedGitExe]" WorkingDirectory="INSTALLFOLDER"
+                      Icon="RedGitRust.ico" Description="Git desktop client. Requires Git for Windows." />
+            <RemoveFolder Id="RemovePreviewFolder" Directory="INSTALLFOLDER" On="uninstall" />
+            <RemoveFolder Id="RemoveEmptyPrograms" Directory="UserPrograms" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Application" Title="RedGit Rust Preview">
+      <ComponentRef Id="RedGitRust" />
+    </Feature>
+  </Package>
+</Wix>

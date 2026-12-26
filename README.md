@@ -1,0 +1,60 @@
+# RedGit · Rust Preview
+
+Ứng dụng Git desktop cho Windows x64. Phần giao diện và xử lý của RedGit viết bằng Rust, dùng egui/eframe với OpenGL và gọi Git for Windows. Chương trình chạy trực tiếp, không cần cài .NET, Rust hay WebView.
+
+## Chạy
+
+Cài Git for Windows và kiểm tra `git --version` trong PowerShell. Với chức năng Git LFS, máy cần thêm Git LFS. Bản này yêu cầu driver hỗ trợ OpenGL.
+
+- **Portable** — Giải nén `RedGit-Rust-win-x64.zip` vào thư mục có quyền ghi, giữ thư mục `data` bên cạnh `RedGit.exe` rồi mở ứng dụng.
+- **MSI** — Chạy `RedGit-Rust-Setup-x64.msi` để cài riêng cho tài khoản Windows hiện tại. Mở **RedGit Rust Preview** trong Start. Đây là bộ cài thử nghiệm chưa ký, có thư mục và mã nâng cấp riêng với RedGit 2026.26.2.
+- **Dòng lệnh** — Chạy `RedGit.exe D:\RedGit` hoặc kéo thư mục repo vào cửa sổ. Dùng `REDGIT_GIT` để chỉ định đường dẫn tuyệt đối đến Git khi cần. Dùng `REDGIT_DATA` để chỉ định thư mục cấu hình riêng.
+
+Khi mở lần đầu, chọn **Open repository**, **Clone** hoặc **Initialize**. **Import from Fork** lấy các đường dẫn checkout hợp lệ từ danh sách cục bộ của Fork.
+
+## Làm việc
+
+- **All Commits** — Nhấp một dòng để xem commit. Nhấp đúp để xem Changes. Giữ Ctrl và chọn dòng thứ hai để so sánh từ commit đã chọn đến commit mới. Chọn nhánh ở sidebar để lọc. Nhấp phải vào commit hoặc file để mở các lệnh liên quan.
+- **Changes / File Tree** — Xem diff, duyệt file ở commit, tìm kiếm, xem Blame hoặc lịch sử của một file. **Appearance** chuyển giữa diff một cột và hai cột, đổi giao diện sáng/tối, vị trí chi tiết và Reduce motion.
+- **Local Changes** — Chọn file hoặc nhiều file bằng Ctrl và Shift. Nhấp đúp để stage hoặc unstage. Dùng nút trên diff để thao tác từng hunk khi có thể. Kiểm tra index trước khi commit. **Hidden** chỉ lọc giao diện. File đã stage vẫn có trong commit dù bị ẩn. Xung đột luôn hiện.
+- **Xung đột** — Nhấp phải vào file, chọn **Resolve conflicts** để ghép hoặc sửa nội dung, xem lại rồi ghi và stage. Trình sửa hỗ trợ file UTF-8 tối đa 2 MiB. **Use ours** và **Use theirs** thay file theo phía tương ứng của Git và stage kết quả.
+- **Repository** — Các lệnh mạng, nhánh, tag, merge, reset và rebase. Interactive rebase làm việc trên tối đa 50 commit tuyến tính cuối nhánh, dừng trước merge hoặc commit gốc. Kiểm tra kế hoạch trước khi ghi lại lịch sử.
+- **Tools** — Nhật ký, thống kê trên phần lịch sử đang tải, patch, archive, bisect, LFS, submodule, worktree và dọn dẹp. **Stop** yêu cầu dừng lệnh đang chạy, không hoàn tác phần Git đã thực hiện.
+- **Tài khoản** — Bấm tên ở góc phải. **Use in tab** áp dụng danh tính tạm cho lệnh Git trong tab đó. **Link** dùng include tương đối `gitvu.account` trong cấu hình cục bộ, ảnh hưởng cả Git bên ngoài và các worktree chung repo. Git vẫn quản lý xác thực qua credential helper hoặc SSH. Chỉ nhập username, không nhập mật khẩu hay token.
+
+| Phím | Thao tác |
+| --- | --- |
+| Ctrl+O / Ctrl+L | Mở repo |
+| Ctrl+1 / Ctrl+2 / Ctrl+3 | Local Changes, All Commits, Stashes |
+| Ctrl+0 | Về HEAD |
+| Ctrl+F / Ctrl+Shift+F | Tìm trong vùng hiện tại / tìm commit |
+| Ctrl+P | Tìm tab, repo và lệnh |
+| Ctrl+T / Ctrl+W / Ctrl+Shift+T | Tạo, đóng, mở lại tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Chuyển tab |
+| Space / Enter / Ctrl+Shift+S | Stage hoặc unstage mục được chọn |
+| Ctrl+Enter | Commit |
+| Ctrl+Alt+Enter | Stage những thay đổi đang hiện và commit |
+| Ctrl+Shift+Enter | Commit rồi mở hộp thoại Push trên tab đang xem |
+| F1 / F5 | Danh sách phím tắt / làm mới |
+
+## Cấu hình và phạm vi
+
+Bản cài dùng `%APPDATA%\gitVu\redgit-rust.json`. Bản portable lưu ở `data`. Khi chưa có cấu hình Rust, ứng dụng đọc các trường tương thích trong `preference.json` cùng thư mục và quy tắc ẩn trong `gitvu.uistates`. Cấu hình cũ được giữ riêng. Đóng cửa sổ bình thường để lưu workspace và tùy chọn Rust.
+
+Đây là bản chuyển đổi đang phát triển. Chưa có tự cập nhật, Git Flow chuyên biệt, custom actions, công cụ AI, đầy đủ hệ thống dịch và mọi tùy chọn nâng cao của bản Avalonia. Chưa xác nhận đăng nhập dịch vụ thật, ký commit phần cứng, màn hình DPI hỗn hợp hoặc repo sản xuất rất lớn. Không chạy hai phiên bản cùng ghi trên một worktree. Các lệnh sửa lịch sử, xóa, discard và push có tác dụng thật.
+
+## Build và kiểm thử
+
+Dùng Rust stable MSVC, Visual Studio C++ Build Tools, Windows SDK và Git. Chạy từ thư mục gốc.
+
+```powershell
+cargo build --locked --release
+cargo test --locked --release
+cargo clippy --locked --release --all-targets --no-deps -- -D warnings
+.\target\release\RedGit.exe .
+.\build\Publish.ps1 -SkipMsi
+```
+
+Để tạo cả MSI, dùng PowerShell 7 và WiX 5. Chạy `.\build\Publish.ps1 -WixPath <đường-dẫn-wix.exe>`. Script kiểm tra rồi ghi gói vào `dist`, không tự cài đặt. Khi đổi dependency, chạy `.\build\Notices.ps1` sau khi build cho Windows để cập nhật danh sách thành phần.
+
+Xem [thiết kế và cách đo](DESIGN-RedGit.md), [giấy phép MIT](LICENSE) và [thành phần đóng gói](THIRD-PARTY-NOTICES.txt). Phiên bản Avalonia có tại commit `e305981c` trên nhánh dự phòng cục bộ `legacy/avalonia`. Bản mới giữ biểu tượng và cách bố trí của RedGit, vốn phát triển từ [SourceGit](https://github.com/sourcegit-org/sourcegit/tree/50d7101d461be04c6871f8fbe9a2ed53c7633689). [Fork](https://git-fork.com/) là tham khảo trải nghiệm thao tác.

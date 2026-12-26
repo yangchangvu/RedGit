@@ -1,0 +1,367 @@
+use super::*;
+
+fn value<'a>(s: &'a str, field: &str) -> Result<&'a str, String> {
+    let s = s.trim();
+    if s.is_empty() || s.starts_with('-') || s.contains(['\n', '\r', '\0']) {
+        return Err(format!("Enter a valid {field}."));
+    }
+    Ok(s)
+}
+
+fn name<'a>(s: &'a str, field: &str) -> Result<&'a str, String> {
+    let s = value(s, field)?;
+    if s.starts_with('+')
+        || s.contains([' ', ':', '*', '\\', '?', '[', '^', '~'])
+        || s.contains("..")
+    {
+        return Err(format!("Invalid {field}."));
+    }
+    Ok(s)
+}
+
+fn location(s: &str) -> Result<&str, String> {
+    let s = value(s, "repository URL or local path")?;
+    if s.contains("::") && !s.contains("://") {
+        return Err("Use a Git URL or a local path.".into());
+    }
+    if let Some((scheme, rest)) = s.split_once("://") {
+        if !matches!(scheme, "http" | "https" | "ssh" | "git" | "file") {
+            return Err("Unsupported repository URL scheme.".into());
+        }
+        if matches!(scheme, "http" | "https")
+            && rest.split('/').next().is_some_and(|s| s.contains('@'))
+        {
+            return Err(
+                "Use a URL without credentials. Git will use your credential helper.".into(),
+            );
+        }
+    }
+    Ok(s)
+}
+
+impl Dialog {
+    fn remote(&self) -> Result<&str, String> {
+        if !self.remotes.contains(&self.remote) {
+            return Err("Add a remote first.".into());
+        }
+        name(&self.remote, "remote name")
+    }
+
+    pub(super) fn build(&self) -> Result<Job, String> {
+        use Action::*;
+        let [a, b, c, d] = self.flags;
+        let title = self.action.label();
+        let target = || value(&self.target, "target");
+        let branch = || name(&self.name, "branch name");
+        let mut more = vec![];
+        let mut open = None;
+        let cmd = Step::cmd;
+        let step = match self.action {
+            Clone | Init => {
+                let dest = value(&self.target, "destination folder")?;
+                if !Path::new(dest).is_absolute() {
+                    return Err("Use an absolute destination path.".into());
+                }
+                open = Some(PathBuf::from(dest));
+                if self.action == Clone {
+                    let mut s = cmd(&["clone", "--progress"]);
+                    s.option(a, "--recurse-submodules");
+                    s.option(b, "--depth=1");
+                    if !self.note.trim().is_empty() {
+                        s.push("--branch");
+                        s.push(name(&self.note, "branch")?);
+                    }
+                    s.push("--");
+                    s.push(location(&self.name)?);
+                    s.push(dest);
+                    s
+                } else {
+                    cmd(&["init", "--initial-branch", branch()?, "--", dest])
+                }
+            }
+            Fetch => {
+                let mut s = cmd(&["fetch", "--progress"]);
+                s.push(if a { "--tags" } else { "--no-tags" });
+                s.option(b, "--prune");
+                s.option(c, "--force");
+                s.push(if d { "--all" } else { self.remote()? });
+                s
+            }
+            Pull => {
+                let mut s = cmd(&["pull", "--progress", "--no-edit"]);
+                s.push(["--rebase", "--no-rebase", "--ff-only"][self.choice]);
+                s.push(if a { "--autostash" } else { "--no-autostash" });
+                s.push(self.remote()?);
+                s.push(name(&self.target, "source branch")?);
+                s
+            }
+            Push => {
+                let source = name(&self.branch, "current branch")?;
+                if source == "HEAD" {
+                    return Err("Check out a local branch before pushing.".into());
+                }
+                let dest = name(&self.target, "destination branch")?;
+                let mut s = cmd(&["push", "--progress"]);
+                s.option(a, "--set-upstream");
+                s.option(b, "--tags");
+                s.option(c, "--force-with-lease");
+                s.option(d, "--no-verify");
+                s.push(self.remote()?);
+                s.push(&format!("refs/heads/{source}:refs/heads/{dest}"));
+                s
+            }
+            Branch => {
+                let mut s = if a {
+                    cmd(&["switch", "-c"])
+                } else {
+                    cmd(&["branch"])
+                };
+                s.push(branch()?);
+                s.push(target()?);
+                s
+            }
+            Checkout => {
+                let revision = target()?;
+                let tracking = revision
+                    .split_once('/')
+                    .is_some_and(|(remote, _)| self.remotes.iter().any(|r| r == remote));
+                if a {
+                    cmd(&["switch", "--detach", revision])
+                } else if tracking {
+                    cmd(&["switch", "--track", revision])
+                } else {
+                    cmd(&["switch", revision])
+                }
+            }
+            RenameBranch => cmd(&["branch", "-m", target()?, branch()?]),
+            DeleteBranch => cmd(&["branch", if a { "-D" } else { "-d" }, target()?]),
+            Tag => {
+                let mut s = cmd(&["tag"]);
+                if !self.note.trim().is_empty() {
+                    s.push("-a");
+                    s.push("-m");
+                    s.push(self.note.trim());
+                }
+                s.push(name(&self.name, "tag name")?);
+                s.push(target()?);
+                s
+            }
+            DeleteTag => cmd(&["tag", "-d", target()?]),
+            Merge => {
+                let mut s = cmd(&["merge", "--no-edit"]);
+                match self.choice {
+                    1 => s.push("--no-ff"),
+                    2 => s.push("--ff-only"),
+                    3 => s.push("--squash"),
+                    _ => {}
+                }
+                s.option(a, "--autostash");
+                s.push(target()?);
+                s
+            }
+            Rebase => {
+                let mut s = cmd(&["rebase"]);
+                s.option(a, "--autostash");
+                s.option(b, "--rebase-merges");
+                s.push(target()?);
+                s
+            }
+            CherryPick | Revert => {
+                let mut s = if self.action == CherryPick {
+                    cmd(&["cherry-pick"])
+                } else {
+                    cmd(&["revert", "--no-edit"])
+                };
+                s.option(a, "--no-commit");
+                if b {
+                    s.push("-m");
+                    s.push("1");
+                }
+                s.push(target()?);
+                s
+            }
+            Reset => cmd(&[
+                "reset",
+                ["--mixed", "--soft", "--hard", "--keep"][self.choice],
+                target()?,
+                "--",
+            ]),
+            Stash => {
+                let mut s = cmd(&["stash", "push"]);
+                s.option(a, "--include-untracked");
+                s.option(self.choice == 1, "--keep-index");
+                if !self.note.trim().is_empty() {
+                    s.push("-m");
+                    s.push(self.note.trim());
+                }
+                s
+            }
+            StashBranch | StashPop | StashApply | StashDrop => {
+                let stash = target()?;
+                match self.action {
+                    StashBranch => cmd(&["stash", "branch", branch()?, stash]),
+                    StashDrop => cmd(&["stash", "drop", stash]),
+                    _ => {
+                        let mut s = cmd(&[
+                            "stash",
+                            if self.action == StashPop {
+                                "pop"
+                            } else {
+                                "apply"
+                            },
+                        ]);
+                        s.option(a, "--index");
+                        s.push(stash);
+                        s
+                    }
+                }
+            }
+            Discard | DeleteFile | Ours | Theirs => {
+                let file = &self.target;
+                if !valid_path(file) {
+                    return Err("Select a file inside this repository.".into());
+                }
+                match self.action {
+                    Discard => return Ok(Job::discard(vec![file.clone()])),
+                    DeleteFile => cmd(&["clean", "-f", "--", file]),
+                    _ => {
+                        more.push(Job::stage(vec![file.clone()], true).steps.remove(0));
+                        cmd(&[
+                            "restore",
+                            if self.action == Ours {
+                                "--ours"
+                            } else {
+                                "--theirs"
+                            },
+                            "--",
+                            file,
+                        ])
+                    }
+                }
+            }
+            AddRemote => cmd(&[
+                "remote",
+                "add",
+                name(&self.name, "remote name")?,
+                location(&self.note)?,
+            ]),
+            EditRemote => cmd(&[
+                "remote",
+                "set-url",
+                name(&self.target, "remote name")?,
+                location(&self.note)?,
+            ]),
+            RemoveRemote => cmd(&["remote", "remove", name(&self.target, "remote name")?]),
+            AddWorktree => {
+                let mut s = cmd(&["worktree", "add"]);
+                if !self.name.trim().is_empty() {
+                    s.push("-b");
+                    s.push(branch()?);
+                }
+                s.push(value(&self.note, "worktree directory")?);
+                s.push(target()?);
+                s
+            }
+            RemoveWorktree => cmd(&["worktree", "remove", target()?]),
+            UpdateSubmodules => {
+                let mut s = cmd(&["submodule", "update", "--init", "--progress"]);
+                s.option(a, "--recursive");
+                s.option(b, "--remote");
+                if !self.target.is_empty() {
+                    s.push("--");
+                    s.push(target()?);
+                }
+                s
+            }
+            AddSubmodule => {
+                let mut s = cmd(&["submodule", "add", location(&self.note)?]);
+                if !self.name.trim().is_empty() {
+                    s.push(value(&self.name, "path")?);
+                }
+                s
+            }
+            Bisect => match self.choice {
+                0 => cmd(&[
+                    "bisect",
+                    "start",
+                    target()?,
+                    value(&self.name, "known good commit")?,
+                ]),
+                1 => cmd(&["bisect", "good"]),
+                2 => cmd(&["bisect", "bad"]),
+                3 => cmd(&["bisect", "skip"]),
+                _ => cmd(&["bisect", "reset"]),
+            },
+            ApplyPatch => {
+                let patch = target()?;
+                match self.choice {
+                    1 => cmd(&["apply", "--index", patch]),
+                    2 => cmd(&["am", "--3way", patch]),
+                    3 => cmd(&["apply", "--check", patch]),
+                    _ => cmd(&["apply", patch]),
+                }
+            }
+            FormatPatch => cmd(&[
+                "format-patch",
+                "-1",
+                "-o",
+                value(&self.name, "output directory")?,
+                target()?,
+            ]),
+            Archive => cmd(&[
+                "archive",
+                "--format=zip",
+                "-o",
+                value(&self.name, "ZIP file path")?,
+                target()?,
+            ]),
+            Lfs => match self.choice {
+                0 => cmd(&["lfs", "pull"]),
+                1 => cmd(&["lfs", "fetch"]),
+                2 => cmd(&["lfs", "install", "--local"]),
+                3 => cmd(&["lfs", "track", value(&self.name, "pattern")?]),
+                4 => cmd(&["lfs", "untrack", value(&self.name, "pattern")?]),
+                _ => cmd(&[
+                    "lfs",
+                    "push",
+                    self.remote()?,
+                    name(&self.branch, "branch name")?,
+                ]),
+            },
+            GarbageCollect => cmd(&["gc"]),
+            Continue | Abort | Skip => {
+                let op = target()?;
+                if !matches!(op, "merge" | "rebase" | "cherry-pick" | "am" | "revert")
+                    || (self.action == Skip && op == "merge")
+                {
+                    return Err("This operation is unavailable.".into());
+                }
+                cmd(&[
+                    op,
+                    match self.action {
+                        Continue => "--continue",
+                        Abort => "--abort",
+                        _ => "--skip",
+                    },
+                ])
+            }
+            Identity => {
+                let email = value(&self.note, "commit email")?;
+                if !email.contains('@') || email.contains([' ', '<', '>']) {
+                    return Err("Enter a valid commit email.".into());
+                }
+                let author = value(&self.name, "commit name")?;
+                if author.contains(['<', '>']) {
+                    return Err("Enter a name without angle brackets.".into());
+                }
+                more.push(cmd(&["config", "--local", "user.email", email]));
+                cmd(&["config", "--local", "user.name", author])
+            }
+        };
+        let mut job = Job::from_step(title, step);
+        job.steps.extend(more);
+        job.restore_stash = self.action == Stash && self.choice == 2;
+        job.open = open;
+        Ok(job)
+    }
+}

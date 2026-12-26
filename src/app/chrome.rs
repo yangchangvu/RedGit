@@ -1,0 +1,829 @@
+use super::history::action_menu;
+use super::*;
+fn menu_cmd(ui: &mut Ui, label: &str, cmds: &mut Vec<Cmd>, c: Cmd) {
+    if ui.button(label).clicked() {
+        ui.close();
+        cmds.push(c)
+    }
+}
+fn tools_menu(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
+    menu_cmd(ui, "Git operations", cmds, Cmd::Log);
+    menu_cmd(ui, "Statistics", cmds, Cmd::Stats);
+    ui.separator();
+    action_menu(
+        ui,
+        cmds,
+        &[
+            Action::ApplyPatch,
+            Action::FormatPatch,
+            Action::Archive,
+            Action::Bisect,
+            Action::Lfs,
+            Action::GarbageCollect,
+        ],
+        "",
+    );
+    ui.separator();
+    action_menu(
+        ui,
+        cmds,
+        &[
+            Action::AddRemote,
+            Action::AddWorktree,
+            Action::AddSubmodule,
+            Action::UpdateSubmodules,
+        ],
+        "",
+    );
+}
+fn appearance(ui: &mut Ui, cfg: &mut Config, cmds: &mut Vec<Cmd>) {
+    for (label, system, dark) in [
+        ("Light", false, false),
+        ("Dark", false, true),
+        ("Follow system", true, false),
+    ] {
+        if ui
+            .selectable_label(cfg.system == system && (system || cfg.dark == dark), label)
+            .clicked()
+        {
+            cfg.system = system;
+            cfg.dark = dark;
+            ui.close()
+        }
+    }
+    ui.separator();
+    ui.checkbox(&mut cfg.compact, "Compact sidebar");
+    ui.checkbox(&mut cfg.split, "Side-by-side diff");
+    ui.checkbox(&mut cfg.right, "Details on the right");
+    let mut reduce = !cfg.motion;
+    if ui.checkbox(&mut reduce, "Reduce motion").changed() {
+        cfg.motion = !reduce;
+    }
+    ui.separator();
+    menu_cmd(ui, "Preferences…", cmds, Cmd::Preferences);
+}
+impl App {
+    pub(super) fn chrome(&mut self, ui: &mut Ui, r: Rect) {
+        let p = self.palette;
+        let cfg = &mut self.cfg;
+        let t = &self.tabs[self.active];
+        let cmds = &mut self.cmds;
+        let y = r.top();
+        let x = r.left();
+        let end = r.right();
+        let menu_rect = box_at(x + 6., y + 2., 352., 29.);
+        let mut bar = ui.new_child(
+            UiBuilder::new()
+                .max_rect(menu_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        MenuBar::new().ui(&mut bar, |ui| {
+            ui.menu_button("File", |ui| {
+                menu_cmd(
+                    ui,
+                    "New tab                           Ctrl+T",
+                    cmds,
+                    Cmd::New,
+                );
+                menu_cmd(ui, "Open repository…        Ctrl+O", cmds, Cmd::Open);
+                action_menu(ui, cmds, &[Action::Clone, Action::Init], "");
+                ui.menu_button("Open recent", |ui| {
+                    for path in &cfg.recent {
+                        menu_cmd(ui, &path.to_string_lossy(), cmds, Cmd::Path(path.clone()))
+                    }
+                });
+                menu_cmd(ui, "Import from Fork", cmds, Cmd::ImportFork);
+                ui.separator();
+                menu_cmd(ui, "Accounts…", cmds, Cmd::Accounts);
+                menu_cmd(ui, "Preferences…", cmds, Cmd::Preferences);
+                ui.separator();
+                menu_cmd(
+                    ui,
+                    "Close tab                      Ctrl+W",
+                    cmds,
+                    Cmd::Close(self.active),
+                );
+                if ui
+                    .button("Quit                                  Ctrl+Q")
+                    .clicked()
+                {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Close)
+                }
+            });
+            ui.menu_button("View", |ui| {
+                menu_cmd(
+                    ui,
+                    "Local Changes        Ctrl+1",
+                    cmds,
+                    Cmd::Page(Page::Local),
+                );
+                menu_cmd(
+                    ui,
+                    "All Commits            Ctrl+2",
+                    cmds,
+                    Cmd::Page(Page::History),
+                );
+                menu_cmd(
+                    ui,
+                    "Stashes                    Ctrl+3",
+                    cmds,
+                    Cmd::Page(Page::Stash),
+                );
+                menu_cmd(ui, "Hidden files", cmds, Cmd::ShowHidden);
+                menu_cmd(ui, "Refresh                     F5", cmds, Cmd::Refresh);
+                ui.menu_button("Appearance", |ui| appearance(ui, cfg, cmds));
+            });
+            ui.menu_button("Repository", |ui| {
+                ui.add_enabled_ui(t.ready, |ui| {
+                    action_menu(
+                        ui,
+                        cmds,
+                        &[
+                            Action::Fetch,
+                            Action::Pull,
+                            Action::Push,
+                            Action::Stash,
+                            Action::Branch,
+                            Action::Tag,
+                            Action::Checkout,
+                            Action::Merge,
+                            Action::Rebase,
+                            Action::Reset,
+                        ],
+                        "",
+                    );
+                    menu_cmd(ui, "Interactive rebase…", cmds, Cmd::InteractiveRebase);
+                    ui.separator();
+                    ui.menu_button("Tools", |ui| tools_menu(ui, cmds));
+                });
+            });
+            ui.menu_button("Window", |ui| {
+                menu_cmd(ui, "Workspaces", cmds, Cmd::Workspace);
+                menu_cmd(ui, "Reopen closed tab", cmds, Cmd::Restore);
+                ui.separator();
+                for (i, t) in self.tabs.iter().enumerate() {
+                    menu_cmd(ui, &t.name, cmds, Cmd::Activate(i))
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                menu_cmd(ui, "Keyboard shortcuts       F1", cmds, Cmd::Help);
+                if ui.button("RedGit on GitHub").clicked() {
+                    ui.ctx()
+                        .open_url(OpenUrl::new_tab("https://github.com/yangchangvu/RedGit"));
+                    ui.close()
+                }
+                ui.separator();
+                ui.weak(format!("RedGit {} · Rust", env!("CARGO_PKG_VERSION")));
+            });
+        });
+        let drag = box_at(x + 345., y + 1., r.width() - 693., 31.);
+        let title = ui.interact(drag, ui.id().with("title"), Sense::click_and_drag());
+        let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        if title.drag_started() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag)
+        }
+        if double_click(&title, "title") {
+            ui.ctx()
+                .send_viewport_cmd(ViewportCommand::Maximized(!maximized))
+        }
+        text(
+            ui,
+            pos2(r.center().x, y + 16.),
+            Align2::CENTER_CENTER,
+            "RedGit",
+            13.,
+            p.text,
+        );
+        let space = box_at(end - 343., y + 4., 100., 24.);
+        if hit(ui, space, "workspace", p, false).clicked() {
+            cmds.push(Cmd::Workspace)
+        }
+        icon(
+            ui,
+            pos2(space.left() + 13., space.center().y),
+            "\u{e8b6}",
+            12.,
+            p.muted,
+        );
+        clipped(
+            ui,
+            box_at(space.left() + 25., y, 73., 32.),
+            &cfg.workspaces[self.workspace].name,
+            p.muted,
+            false,
+        );
+        let ap = box_at(end - 240., y + 4., 98., 24.);
+        let appear = hit(ui, ap, "appearance", p, false);
+        text(
+            ui,
+            ap.center(),
+            Align2::CENTER_CENTER,
+            "Appearance",
+            12.5,
+            p.muted,
+        );
+        egui::Popup::menu(&appear).show(|ui| appearance(ui, cfg, cmds));
+        for (idx, glyph) in [
+            "\u{e921}",
+            if maximized { "\u{e923}" } else { "\u{e922}" },
+            "\u{e8bb}",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let rect = box_at(end - 138. + idx as f32 * 46., y + 1., 46., 31.);
+            let resp = hit(ui, rect, ("titlebar", idx), p, false);
+            let close = idx == 2 && resp.hovered();
+            if close {
+                ui.painter().rect_filled(rect, 0, rgb(0xc42b1c));
+            }
+            icon(
+                ui,
+                rect.center(),
+                glyph,
+                10.,
+                if close { Color32::WHITE } else { p.text },
+            );
+            if resp.clicked() {
+                ui.ctx().send_viewport_cmd(match idx {
+                    0 => ViewportCommand::Minimized(true),
+                    1 => ViewportCommand::Maximized(!maximized),
+                    _ => ViewportCommand::Close,
+                })
+            }
+        }
+        let tool = box_at(x, y + 33., r.width(), 48.);
+        ui.painter().rect_filled(tool, 0, p.soft);
+        ui.painter()
+            .hline(tool.x_range(), tool.top(), Stroke::new(1_f32, p.line));
+        let narrow = r.width() < 1100.;
+        let mut xx = x + 5.;
+        let name = t
+            .profile
+            .as_ref()
+            .map(|v| v.name.as_str())
+            .unwrap_or(&t.refs.name);
+        let name = if name.is_empty() { "Account" } else { name };
+        for (idx, (label, glyph)) in [
+            ("Quick Launch", "\u{e721}"),
+            ("Fetch", "\u{e896}"),
+            ("Pull", "\u{e74e}"),
+            ("Push", "\u{e74a}"),
+            ("Stash", "\u{e7b8}"),
+            ("Branch", "\u{e8ad}"),
+            ("Folder", "\u{e8da}"),
+            ("Open in", "\u{e8a7}"),
+            ("Console", "\u{e756}"),
+            ("Tools", "\u{e712}"),
+            (name, "\u{e77b}"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let w = if idx == 0 {
+                if narrow { 80. } else { 101. }
+            } else if idx == 10 {
+                88.
+            } else if narrow {
+                49.
+            } else {
+                55.
+            };
+            if idx == 6 {
+                xx = end - 4. * w - 98.
+            }
+            let btn = box_at(xx, y + 36., w, 43.);
+            let enabled = t.ready || idx == 0 || idx == 10;
+            let resp = hit(ui, btn, ("toolbar", idx), p, false);
+            let col = if !enabled {
+                p.muted.gamma_multiply(0.4)
+            } else if resp.hovered() {
+                p.blue
+            } else {
+                p.muted
+            };
+            let lift = ui
+                .ctx()
+                .animate_bool(resp.id.with("lift"), resp.hovered() && enabled);
+            icon(
+                ui,
+                pos2(btn.center().x, btn.top() + 14. - lift),
+                glyph,
+                15.,
+                col,
+            );
+            ui.painter().with_clip_rect(btn).text(
+                pos2(btn.center().x, btn.top() + 32.),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(12.),
+                col,
+            );
+            if idx == 9 && enabled {
+                egui::Popup::menu(&resp).show(|ui| tools_menu(ui, cmds));
+            }
+            if resp.clicked() && enabled {
+                match idx {
+                    0 => cmds.push(Cmd::Quick),
+                    1..=5 => cmds.push(Cmd::Action(
+                        [
+                            Action::Fetch,
+                            Action::Pull,
+                            Action::Push,
+                            Action::Stash,
+                            Action::Branch,
+                        ][idx - 1],
+                        "".into(),
+                    )),
+                    6 => cmds.push(Cmd::Folder),
+                    7 => cmds.push(Cmd::Editor),
+                    8 => cmds.push(Cmd::Console),
+                    10 => cmds.push(Cmd::Accounts),
+                    _ => {}
+                }
+            }
+            if idx == 10 {
+                resp.on_hover_text(&t.refs.email);
+            }
+            xx += w;
+            if idx == 0 || idx == 9 {
+                ui.painter()
+                    .vline(xx + 3., y + 43.0..=y + 71., Stroke::new(1_f32, p.line));
+                xx += 7.;
+            }
+        }
+        let mid = box_at(
+            r.center().x - if narrow { 78. } else { 121. },
+            y + 38.,
+            if narrow { 156. } else { 242. },
+            39.,
+        );
+        if t.busy() {
+            ui.painter().rect_filled(mid, 4, p.select);
+            clipped(
+                ui,
+                mid.shrink2(vec2(7., 0.)).shrink2(vec2(20., 0.)),
+                &t.progress,
+                p.text,
+                false,
+            );
+            if glyph_button(
+                ui,
+                box_at(mid.right() - 25., mid.top() + 6., 23., 25.),
+                "stop",
+                "\u{e71a}",
+                "Stop",
+                p,
+            ) && let Some(flag) = &t.cancel
+            {
+                flag.store(true, Ordering::Relaxed)
+            }
+        } else if t.ready {
+            ui.painter().rect_filled(mid, 5, p.gap.gamma_multiply(0.65));
+            let hover =
+                hit(ui, mid, "central", p, false).on_hover_text(t.root.display().to_string());
+            if hover.clicked() {
+                cmds.push(Cmd::Quick)
+            }
+            let paint = ui.painter().with_clip_rect(mid);
+            paint.text(
+                pos2(mid.center().x, mid.top() + 10.),
+                Align2::CENTER_CENTER,
+                &t.name,
+                FontId::proportional(13.),
+                p.text,
+            );
+            let label = if t.refs.ahead + t.refs.behind > 0 {
+                format!("{}  ↑{} ↓{}", t.refs.branch, t.refs.ahead, t.refs.behind)
+            } else {
+                t.refs.branch.clone()
+            };
+            paint.text(
+                pos2(mid.center().x, mid.top() + 28.),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(12.),
+                p.muted,
+            );
+        }
+        let tabbar = box_at(x + 12., y + 84., r.width() - 55., 26.);
+        surface(ui, tabbar, Color32::TRANSPARENT, "tabs", |ui| {
+            ScrollArea::horizontal()
+                .auto_shrink([false, false])
+                .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(3., 0.);
+                        let w = ((tabbar.width() - 3. * self.tabs.len() as f32)
+                            / self.tabs.len() as f32)
+                            .clamp(129., 250.);
+                        for (i, tab) in self.tabs.iter().enumerate() {
+                            let (rect, _) = ui.allocate_exact_size(vec2(w, 24.), Sense::hover());
+                            let body = box_at(rect.left(), rect.top(), w - 23., 24.);
+                            let resp = hit(ui, body, ("tab", tab.id), p, false);
+                            if i == self.active {
+                                ui.painter().rect_filled(rect, 4, p.bg);
+                                let key = ui.id().with("tab_scroll");
+                                if ui.data_mut(|d| d.get_temp::<usize>(key)) != Some(tab.id) {
+                                    ui.scroll_to_rect(rect, None);
+                                    ui.data_mut(|d| d.insert_temp(key, tab.id));
+                                }
+                            }
+                            let name = format!(
+                                "{}{}",
+                                if tab.busy() {
+                                    "↻  "
+                                } else if !tab.errors.is_empty() {
+                                    "!  "
+                                } else if !tab.changes.is_empty() {
+                                    "●  "
+                                } else {
+                                    ""
+                                },
+                                tab.name
+                            );
+                            ui.painter()
+                                .with_clip_rect(ui.clip_rect().intersect(body))
+                                .text(
+                                    rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    name,
+                                    FontId::proportional(12.5),
+                                    if tab.errors.is_empty() { p.text } else { p.red },
+                                );
+                            if resp.clicked() {
+                                cmds.push(Cmd::Activate(i))
+                            }
+                            if resp.middle_clicked()
+                                || glyph_button(
+                                    ui,
+                                    box_at(rect.right() - 22., rect.top() + 2., 20., 20.),
+                                    &format!("close_{}", tab.id),
+                                    "\u{e711}",
+                                    "Close tab",
+                                    p,
+                                )
+                            {
+                                cmds.push(Cmd::Close(i))
+                            }
+                            resp.on_hover_text(tab.root.to_string_lossy());
+                        }
+                    });
+                });
+        });
+        if glyph_button(
+            ui,
+            box_at(end - 37., y + 85., 28., 23.),
+            "new_tab",
+            "\u{e710}",
+            "New tab   Ctrl+T",
+            p,
+        ) {
+            cmds.push(Cmd::New)
+        }
+    }
+    pub(super) fn welcome(&mut self, ui: &mut Ui, r: Rect) {
+        let p = self.palette;
+        let rect = box_at(
+            r.center().x - 322.,
+            r.top() + (r.height() * 0.14).min(78.),
+            644.,
+            r.height() * 0.82,
+        );
+        surface(ui, rect, p.bg, "welcome", |ui| {
+            ui.horizontal(|ui| {
+                icon(ui, ui.cursor().min + vec2(18., 21.), "\u{e8ad}", 27., p.red);
+                ui.add_space(39.);
+                ui.label(RichText::new("RedGit").size(30.).strong());
+            });
+            ui.add_space(9.);
+            ui.label(
+                RichText::new("Open a repository or drop a working folder here.")
+                    .color(p.muted)
+                    .size(15.),
+            );
+            ui.add_space(16.);
+            ui.horizontal(|ui| {
+                for (label, cmd) in [
+                    ("Open repository", Cmd::Open),
+                    ("Clone", Cmd::Action(Action::Clone, "".into())),
+                    ("Initialize", Cmd::Action(Action::Init, "".into())),
+                    ("Import from Fork", Cmd::ImportFork),
+                ] {
+                    if ui
+                        .add(Button::new(label).min_size(vec2(109., 30.)))
+                        .clicked()
+                    {
+                        self.cmds.push(cmd)
+                    }
+                }
+            });
+            ui.add_space(22.);
+            if !self.cfg.recent.is_empty() {
+                ui.label(RichText::new("Recent repositories").size(15.).strong());
+                ui.separator();
+                ScrollArea::vertical().show(ui, |ui| {
+                    for path in &self.cfg.recent {
+                        let (row, res) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::click());
+                        if res.hovered() {
+                            ui.painter().rect_filled(row, 4, p.hover);
+                        }
+                        icon(
+                            ui,
+                            row.left_center() + vec2(15., 0.),
+                            "\u{e8b7}",
+                            14.,
+                            p.muted,
+                        );
+                        clipped(
+                            ui,
+                            box_at(row.left() + 32., row.top(), 176., 32.),
+                            &repo_name(path),
+                            p.text,
+                            true,
+                        );
+                        clipped(
+                            ui,
+                            box_at(row.left() + 210., row.top(), row.width() - 218., 32.),
+                            &path.to_string_lossy(),
+                            p.muted,
+                            false,
+                        );
+                        if res.clicked() {
+                            self.cmds.push(Cmd::Path(path.clone()))
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
+impl Tab {
+    pub(super) fn sidebar(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        p: Palette,
+        cfg: &Config,
+        pool: &Pool,
+        cmds: &mut Vec<Cmd>,
+    ) {
+        let left = r.left() + 6.;
+        let top = r.top();
+        let w = r.width() - 12.;
+        clipped(
+            ui,
+            box_at(left + 7., top, w - 34., 32.),
+            &self.name,
+            p.text,
+            true,
+        );
+        if glyph_button(
+            ui,
+            box_at(r.right() - 30., top + 3., 25., 24.),
+            "settings",
+            "\u{e713}",
+            "Preferences",
+            p,
+        ) {
+            cmds.push(Cmd::Preferences)
+        }
+        for (i, (label, glyph, page)) in [
+            ("Local Changes", "\u{e8f4}", Page::Local),
+            ("All Commits", "\u{e8a5}", Page::History),
+            ("Stashes", "\u{e7b8}", Page::Stash),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let a = box_at(left, top + 34. + i as f32 * 27., w, 26.);
+            let response = hit(ui, a, label, p, self.page == page);
+            icon(ui, a.left_center() + vec2(17., 0.), glyph, 14., p.text);
+            text(
+                ui,
+                a.left_center() + vec2(36., 0.),
+                Align2::LEFT_CENTER,
+                label,
+                13.,
+                p.text,
+            );
+            let count = match page {
+                Page::Local => self.changes.len().saturating_sub(self.hidden_count),
+                Page::Stash => self.refs.stashes.len(),
+                _ => 0,
+            };
+            if count > 0 {
+                let s = count.to_string();
+                let width = 10. + s.len() as f32 * 7.;
+                let tag = box_at(a.right() - width - 6., a.top() + 3., width, 20.);
+                ui.painter().rect_filled(tag, 4, p.hover);
+                text(ui, tag.center(), Align2::CENTER_CENTER, &s, 12., p.text);
+            }
+            if response.clicked() {
+                cmds.push(Cmd::Page(page))
+            }
+        }
+        let entry = box_at(left + 4., top + 122., w - 8., 25.);
+        ui.put(
+            entry,
+            TextEdit::singleline(&mut self.sidebar_filter)
+                .hint_text("Filter…")
+                .desired_width(entry.width())
+                .margin(Margin::symmetric(7, 4)),
+        );
+        let list = box_at(left, top + 155., w, r.height() - 159.);
+        let filter = self.sidebar_filter.to_lowercase();
+        let mut branch = None;
+        surface(ui, list, p.soft, "refs", |ui| {
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    for (i, (title, glyph, items)) in [
+                        ("Branches", "\u{e8ad}", &self.refs.branches),
+                        ("Remotes", "\u{e753}", &self.refs.remote_branches),
+                        ("Tags", "\u{e8ec}", &self.refs.tags),
+                        ("Submodules", "\u{e74c}", &self.refs.submodules),
+                        ("Worktrees", "\u{e8b7}", &self.refs.worktrees),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let (a, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), if cfg.compact { 25. } else { 31. }),
+                            Sense::hover(),
+                        );
+                        let opened = self.expanded[i] || !filter.is_empty();
+                        let response = hit(
+                            ui,
+                            box_at(a.left(), a.top(), a.width() - 26., a.height()),
+                            title,
+                            p,
+                            false,
+                        );
+                        if response.clicked() {
+                            self.expanded[i] = !self.expanded[i]
+                        }
+                        icon(
+                            ui,
+                            a.left_center() + vec2(10., 0.),
+                            if opened { "\u{e70d}" } else { "\u{e76c}" },
+                            10.,
+                            p.muted,
+                        );
+                        icon(ui, a.left_center() + vec2(30., 0.), glyph, 13., p.muted);
+                        let count = if i == 1 {
+                            self.refs.remotes.len()
+                        } else {
+                            items.len()
+                        };
+                        let label = if cfg.compact {
+                            title.into()
+                        } else {
+                            format!("{title} ({count})")
+                        };
+                        text(
+                            ui,
+                            a.left_center() + vec2(46., 0.),
+                            Align2::LEFT_CENTER,
+                            &label,
+                            13.,
+                            p.text,
+                        );
+                        let action = [
+                            Action::Branch,
+                            Action::AddRemote,
+                            Action::Tag,
+                            Action::AddSubmodule,
+                            Action::AddWorktree,
+                        ][i];
+                        if (!cfg.compact || ui.rect_contains_pointer(a))
+                            && glyph_button(
+                                ui,
+                                box_at(a.right() - 25., a.center().y - 11., 23., 22.),
+                                &format!("plus{i}"),
+                                "\u{e710}",
+                                action.label(),
+                                p,
+                            )
+                        {
+                            cmds.push(Cmd::Action(action, "".into()))
+                        }
+                        if !opened {
+                            continue;
+                        }
+                        if i == 1 {
+                            for remote in &self.refs.remotes {
+                                let resp = ui.add_sized(
+                                    [a.width(), 24.],
+                                    Button::new(format!("    {remote}")).frame(false),
+                                );
+                                resp.context_menu(|ui| {
+                                    action_menu(
+                                        ui,
+                                        cmds,
+                                        &[Action::EditRemote, Action::RemoveRemote],
+                                        remote,
+                                    )
+                                });
+                            }
+                        }
+                        for name in items {
+                            if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
+                                continue;
+                            }
+                            let (row, _) = ui.allocate_exact_size(
+                                vec2(a.width(), if cfg.compact { 22. } else { 25. }),
+                                Sense::hover(),
+                            );
+                            if !ui.is_rect_visible(row) {
+                                continue;
+                            }
+                            let current = i == 0 && *name == self.refs.branch;
+                            let full = match i {
+                                0 => format!("refs/heads/{name}"),
+                                1 => format!("refs/remotes/{name}"),
+                                2 => format!("refs/tags/{name}"),
+                                _ => name.clone(),
+                            };
+                            let resp = hit(ui, row, (i, name), p, full == self.branch_filter)
+                                .on_hover_text(name);
+                            icon(
+                                ui,
+                                row.left_center() + vec2(23., 0.),
+                                if current { "\u{e73e}" } else { glyph },
+                                12.,
+                                if current { p.green } else { p.muted },
+                            );
+                            let label = if i == 4 {
+                                repo_name(Path::new(name))
+                            } else {
+                                name.clone()
+                            };
+                            clipped(
+                                ui,
+                                box_at(
+                                    row.left() + 37.,
+                                    row.top(),
+                                    row.width() - 40.,
+                                    row.height(),
+                                ),
+                                &label,
+                                p.text,
+                                current,
+                            );
+                            if double_click(&resp, name) && i <= 2 {
+                                cmds.push(Cmd::Action(Action::Checkout, name.clone()))
+                            } else if resp.clicked() {
+                                if i <= 2 {
+                                    branch = Some(if full == self.branch_filter {
+                                        String::new()
+                                    } else {
+                                        full
+                                    })
+                                } else {
+                                    cmds.push(Cmd::Path(self.root.join(name)))
+                                }
+                            }
+                            resp.context_menu(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(4., 3.);
+                                if ui.button("Copy name").clicked() {
+                                    ui.ctx().copy_text(name.clone());
+                                    ui.close()
+                                }
+                                let items: &[Action] = match i {
+                                    0 => &[
+                                        Action::Checkout,
+                                        Action::Branch,
+                                        Action::Merge,
+                                        Action::Rebase,
+                                        Action::RenameBranch,
+                                        Action::DeleteBranch,
+                                        Action::AddWorktree,
+                                    ],
+                                    1 => &[
+                                        Action::Checkout,
+                                        Action::Branch,
+                                        Action::Merge,
+                                        Action::Rebase,
+                                    ],
+                                    2 => &[Action::Checkout, Action::Branch, Action::DeleteTag],
+                                    3 => &[Action::UpdateSubmodules],
+                                    _ => &[Action::RemoveWorktree],
+                                };
+                                action_menu(ui, cmds, items, name);
+                            });
+                        }
+                    }
+                });
+        });
+        if let Some(name) = branch {
+            self.branch_filter = name;
+            self.path_filter.clear();
+            self.switch(pool, Page::History);
+            self.history(pool)
+        }
+    }
+}

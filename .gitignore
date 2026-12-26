@@ -1,0 +1,7 @@
+/target/
+/dist/
+/data/
+*.pdb
+.vscode/
+.idea/
+*.log
