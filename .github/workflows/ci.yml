@@ -78,7 +78,15 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.5 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.6 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Bật đầy đủ backend **DirectX 12 & Vulkan (`wgpu`)** cho Windows (khắc phục lỗi không mở được ở bản 0.2.4/0.2.5), giúp hết hẳn chớp nháy khi rê chuột và kéo thả cửa sổ.
+          - Hiển thị badge phiên bản (`v0.2.6`) ngay cạnh tiêu đề **RedGit** trên thanh tiêu đề.
+          - Thiết kế lại nút đóng (`×`) bo góc 28×28 vẽ vector cân giữa, nâng cấp hiệu ứng hover/press và con trỏ bàn tay cho toàn bộ nút trong hộp thoại.
+          - Hoàn thiện cơ chế cập nhật đè trực tiếp (**Help → Check for Updates**): chờ tiến trình cũ đóng hẳn, cài đè `/qb! /norestart` và tự mở lại app.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.5 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Hiển thị badge phiên bản (`v0.2.5`) ngay cạnh tiêu đề **RedGit** trên thanh tiêu đề để dễ nhận biết bản đang chạy.
           - Thiết kế lại toàn bộ nút đóng (`×`) của hộp thoại Git và các cửa sổ popup (Pull/Push/Clone/Preferences/Check for Updates...) thành nút bo góc 28×28 vẽ vector sắc nét, có viền nhẹ, hiệu ứng hover/press mượt và con trỏ bàn tay.

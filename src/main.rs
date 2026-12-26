@@ -51,3 +51,20 @@ fn main() -> eframe::Result {
         Box::new(|cc| Ok(Box::new(app::App::new(&cc.egui_ctx)))),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn wgpu_has_compiled_backend() {
+        let backends = eframe::wgpu::Instance::enabled_backend_features();
+        #[cfg(target_os = "windows")]
+        assert!(
+            backends.contains(eframe::wgpu::Backends::DX12),
+            "DX12 backend must be compiled in for Windows, got {backends:?}"
+        );
+        assert!(
+            !backends.is_empty(),
+            "At least one wgpu backend must be enabled"
+        );
+    }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "redgit"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 license = "MIT"
 default-run = "RedGit"
@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts","wgpu","glow","x11","wayland"] }
+wgpu = { version = "27", default-features = false, features = ["dx12","vulkan","wgsl"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version="0.25", default-features=false, features=["png","ico","jpeg"] }
