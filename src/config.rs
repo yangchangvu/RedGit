@@ -170,7 +170,7 @@ impl Config {
             c.dark = theme.eq_ignore_ascii_case("dark");
             c.system = !c.dark && !theme.eq_ignore_ascii_case("light");
         }
-        // Avalonia serialized pixel lengths as numbers and proportional
+        // Legacy config serialized pixel lengths as numbers and proportional
         // GridLength values as strings such as "55*".
         let layout = &v["Layout"];
         let length = |key: &str| {
@@ -281,7 +281,7 @@ pub fn legacy_hidden(dir: &Path) -> BTreeSet<String> {
 mod tests {
     use super::*;
     #[test]
-    fn imports_avalonia_settings_and_relative_panel_lengths() {
+    fn imports_legacy_settings_and_relative_panel_lengths() {
         let old = serde_json::json!({
             "Theme":"Default","CompactSidebar":true,"UseTwoColumnsLayoutInHistories":true,
             "ReduceMotion":true,"UseSideBySideDiff":true,"MaxHistoryCommits":4200,"ChangeViewMode":0,

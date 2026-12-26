@@ -71,10 +71,10 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             flags=(--prerelease --latest=false)
-            intro="Bản thử nghiệm RedGit Rust cho Windows x64. Bộ cài dùng chung vị trí với bản Rust ổn định."
+            intro="Bản thử nghiệm RedGit cho Windows x64."
           else
             flags=(--latest)
-            intro="Bản ổn định RedGit Rust cho Windows x64."
+            intro="Bản ổn định RedGit cho Windows x64."
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
@@ -129,8 +129,8 @@ jobs:
           cat >> "$notes" <<'INSTALL'
           ### Cài đặt
 
-          1. Cài [Git for Windows](https://git-scm.com/download/win) và thoát RedGit Rust nếu ứng dụng đang chạy.
-          2. Chạy `RedGit-Rust-Setup-x64.msi` để cài cho tài khoản hiện tại. Tìm **RedGit Rust** trong menu Start. Bộ cài nâng cấp RedGit Rust Preview và giữ riêng bản Avalonia.
+          1. Cài [Git for Windows](https://git-scm.com/download/win) và thoát RedGit nếu ứng dụng đang chạy.
+          2. Chạy `RedGit-Rust-Setup-x64.msi` để cài cho tài khoản hiện tại. Tìm **RedGit** (hoặc gõ `git`) trong menu Start. Bộ cài tự nâng cấp đè lên phiên bản trước.
           3. Nếu muốn dùng bản portable, hãy giải nén `RedGit-Rust-win-x64.zip` rồi chạy `RedGit.exe`. Giữ thư mục `data` của bạn khi cập nhật.
 
           Gói chưa ký Authenticode. Dùng `Get-FileHash` trong PowerShell để đối chiếu mã SHA-256 của tệp đã tải với `SHA256SUMS.txt`.

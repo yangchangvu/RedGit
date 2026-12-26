@@ -1,4 +1,4 @@
-RedGit Rust / Windows x64
+RedGit / Windows x64
 Dependency versions and upstream license expressions
 
 ab_glyph v0.2.33 Apache-2.0  https://crates.io/crates/ab_glyph/0.2.33

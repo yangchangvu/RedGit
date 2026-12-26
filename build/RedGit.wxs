@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="RedGit" Manufacturer="Red" Version="$(var.ProductVersion)"
            UpgradeCode="E69D458D-41C4-4E12-A881-96CBFE874C09" Language="1033" Scope="perUser">
-    <!-- Upgrade in place as a product while keeping Avalonia separate.
+    <!-- Upgrade cleanly in place across releases.
          Keep INSTALLFOLDER and HKCU key path stable for seamless auto-updates. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer RedGit is already installed." />
