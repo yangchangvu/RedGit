@@ -78,7 +78,13 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.8 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.9 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Shortcut Start Menu dùng trực tiếp icon nhúng trong `RedGit.exe`, khắc phục lỗi mất icon trắng trên Taskbar sau khi nâng cấp MSI.
+          - Chuẩn hóa toàn bộ tài liệu, giấy phép và lịch sử mã nguồn RedGit độc lập viết bằng Rust (DirectX 12 `wgpu`, căn giữa màn hình, Checkout nhanh thông minh khi nhấn đúp commit, tìm kiếm Windows bằng cả `red` và `git`, tự cập nhật đè trong app).
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.8 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Sửa triệt để lỗi tự cập nhật trực tiếp trong app (**Help → Check for Updates**): dùng cờ tiến trình `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` hợp lệ trên Windows để script cài đè MSI chạy ngay sau khi app đóng và tự mở lại bản mới (kèm unit test chạy PowerShell thực tế).
           - Thêm tính năng **nhấn đúp vào commit cũ** để checkout thông minh giống Fork: tự động checkout nhanh ngay nếu working tree gọn gàng sạch sẽ, hoặc mở hộp thoại Checkout (kèm cảnh báo & tùy chọn tự động stash/restore) nếu đang có thay đổi dễ xung đột hoặc nhiều nhánh trên cùng commit.
