@@ -78,7 +78,15 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.11 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.12 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Giữ nội dung và vùng chọn khi Git kiểm tra lại cùng một diff. Tránh chớp spinner khi file tải nhanh.
+          - Thanh tiến trình mở rộng khi hộp thoại thu về, hiện kết quả ngắn rồi trở về tên repo. Tôn trọng Reduce motion.
+          - Thống nhất hộp thoại Git, tài khoản, tùy chọn, xác nhận và trình xử lý xung đột. Menu thoáng hơn, hỗ trợ bo góc cửa sổ Windows 11.
+          - Bao gồm các sửa lỗi 0.2.11 cho tải lịch sử, kiểm tra upstream tự động và Pull → Match remote. Khi Detached HEAD hãy chọn Switch to main trước.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.11 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Tải trước 128 commit và chủ động vẽ lại lịch sử trong khi chờ. Khung Commit mới tách nội dung và danh sách file.
           - Kiểm tra upstream nền cho tab đang dùng, mặc định 5 phút. Đổi chu kỳ hoặc tắt ở Preferences.

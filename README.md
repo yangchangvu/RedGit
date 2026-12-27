@@ -4,6 +4,12 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Hiển thị và chuyển động (v0.2.12)
+
+Các hộp thoại dùng chung kiểu hiển thị và hiệu ứng. Khi xác nhận Pull, Push hoặc Fetch, lệnh chạy ngay. Hộp thoại thu về giữa thanh công cụ, vùng thông tin mở rộng để hiển thị tiến trình và co lại sau khi xong. Dùng **Appearance → Reduce motion** để bỏ chuyển động. Windows 11 tự quyết định bo góc cửa sổ ở chế độ bình thường. Khi phóng to hoặc ghép cạnh, góc có thể vuông.
+
+Khi làm mới cùng một file, RedGit giữ diff hiện tại cho đến khi có dữ liệu mới. Nếu nội dung không đổi, vùng chọn và vị trí cuộn được giữ lại. Trong lúc làm mới, hãy chờ dữ liệu mới trước khi áp dụng một hunk.
+
 ## Đồng bộ với remote (v0.2.11)
 
 - **Detached HEAD** xuất hiện khi bạn đang xem một commit cũ thay vì đứng trên nhánh local. Chọn **Switch to main…** (hoặc nhánh bạn cần) và xác nhận Checkout. Khi detached, bấm Pull cũng mở hộp thoại Checkout trước.

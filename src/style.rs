@@ -68,7 +68,7 @@ pub fn setup(ctx: &Context, dark: bool, motion: bool) {
     v.widgets.active.weak_bg_fill = p.select;
     v.widgets.open.weak_bg_fill = p.select;
     v.window_corner_radius = 6.into();
-    v.menu_corner_radius = 5.into();
+    v.menu_corner_radius = 9.into();
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         for (style, size) in [
@@ -84,7 +84,7 @@ pub fn setup(ctx: &Context, dark: bool, motion: bool) {
         s.spacing.item_spacing = vec2(5., 3.);
         s.spacing.button_padding = vec2(7., 3.);
         s.spacing.interact_size = vec2(32., 22.);
-        s.animation_time = if motion { 0.105 } else { 0. };
+        s.animation_time = if motion { 0.175 } else { 0. };
         s.spacing.scroll = style::ScrollStyle::thin();
     });
 }
@@ -308,7 +308,7 @@ pub fn surface<R>(
     id: impl std::hash::Hash,
     draw: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    ui.painter().rect_filled(rect, 5, fill);
+    ui.painter().rect_filled(rect, 8, fill);
     let mut child = ui.new_child(
         UiBuilder::new()
             .id_salt(id)

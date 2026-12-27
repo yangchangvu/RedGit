@@ -126,9 +126,9 @@ fn warning(ui: &mut Ui, msg: &str) {
     ui.colored_label(ui.visuals().warn_fg_color, msg);
 }
 
-const OPEN_SECONDS: f64 = 0.268;
-const SUBMIT_SECONDS: f64 = 0.312;
-const CANCEL_SECONDS: f64 = 0.196;
+const OPEN_SECONDS: f64 = 0.360;
+const SUBMIT_SECONDS: f64 = 0.410;
+const CANCEL_SECONDS: f64 = 0.245;
 
 fn exit_id() -> Id {
     Id::new("redgit_git_dialog_exit")
@@ -184,12 +184,12 @@ impl Pose {
         let t = t.clamp(0., 1.);
         // Ease out after a short acceleration. Both endpoint velocities
         // vanish. Position settles slightly ahead of the card's expansion.
-        let travel = 1. - (1. - t).powi(5) * (1. + 5. * t);
-        let grow = 1. - (1. - t).powi(4) * (1. + 4. * t);
+        let travel = 1. - (1. - t).powi(3) * (1. + 3. * t);
+        let grow = smooth(t + 0.50 * t * (1. - t));
         Self {
             center: travel_center(start, card.center(), travel),
             scale: mix(scale, 1., grow),
-            alpha: smooth(t / 0.55),
+            alpha: smooth(t / 0.65),
             scrim: smooth(t * 1.45),
             opening: (t < 1.).then_some((dock, t)),
         }
@@ -213,7 +213,7 @@ impl Pose {
         let bias = if submitted { 0.04 } else { 0.22 };
         let travel = smooth(t + bias * t * (1. - t));
         let shrink = smooth(t + 0.32 * t * (1. - t));
-        let fade_at = if submitted { 0.18 } else { 0.08 };
+        let fade_at = if submitted { 0.10 } else { 0.08 };
         Self {
             center: travel_center(from.center, target, travel),
             scale: mix(from.scale, scale, shrink),
@@ -350,7 +350,7 @@ impl Dialog {
         let Some(exit) = ctx.data(|data| data.get_temp::<Arc<Exit>>(exit_id())) else {
             return;
         };
-        if !enabled || exit.owner != owner || !exit.paint(ctx, progress) {
+        if !enabled || (exit.owner != 0 && exit.owner != owner) || !exit.paint(ctx, progress) {
             ctx.data_mut(|data| data.remove::<Arc<Exit>>(exit_id()));
         }
     }
@@ -378,7 +378,9 @@ impl Dialog {
         let screen = ctx.content_rect();
         let label = self.action.label();
         let id = Id::new(("redgit_git_dialog", label, owner));
-        let area = egui::Modal::default_area(id).fade_in(false);
+        let area = egui::Modal::default_area(id)
+            .default_size(vec2(500., ctx.content_rect().height() - 34.))
+            .fade_in(false);
         let layer = area.layer();
         // Reserve an untransformed scrim below the live window contents.
         let painter = ctx.layer_painter(layer);
@@ -403,20 +405,10 @@ impl Dialog {
             let moving = t < 0.75 && (i.pointer.any_down() || i.pointer.any_released());
             (enter, i.key_pressed(egui::Key::Escape), moving)
         });
-        let panel = if ctx.style().visuals.dark_mode {
-            Color32::from_rgb(33, 39, 49)
-        } else {
-            Color32::WHITE
-        };
         let modal = egui::Modal::new(id)
             .area(area)
             .backdrop_color(Color32::TRANSPARENT)
-            .frame(
-                egui::Frame::popup(&ctx.style())
-                    .inner_margin(20)
-                    .fill(panel)
-                    .corner_radius(11),
-            )
+            .frame(modal_frame(ctx))
             .show(ctx, |ui| {
                 sizing = ui.is_sizing_pass();
                 if click_while_moving && !sizing {
@@ -431,41 +423,7 @@ impl Dialog {
                     _ => 420.,
                 };
                 ui.set_width(width.min((screen.width() - 72.).max(235.)));
-                ui.spacing_mut().item_spacing = vec2(9., 7.);
-                ui.spacing_mut().button_padding = vec2(11., 5.);
-                ui.spacing_mut().interact_size.y = 29.;
-                ui.style_mut().spacing.window_margin = egui::Margin::same(10);
-                let dark = ui.visuals().dark_mode;
-                let visuals = ui.visuals_mut();
-                let line = if dark {
-                    Color32::from_rgb(71, 83, 103)
-                } else {
-                    Color32::from_rgb(191, 204, 222)
-                };
-                visuals.hyperlink_color = if dark {
-                    Color32::from_rgb(128, 192, 255)
-                } else {
-                    Color32::from_rgb(16, 88, 164)
-                };
-                visuals.weak_text_color = Some(if dark {
-                    Color32::from_rgb(181, 194, 214)
-                } else {
-                    Color32::from_rgb(83, 100, 121)
-                });
-                visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, line);
-                visuals.widgets.inactive.weak_bg_fill = if dark {
-                    Color32::from_rgb(49, 57, 70)
-                } else {
-                    Color32::from_rgb(248, 250, 253)
-                };
-                visuals.widgets.inactive.corner_radius = 5.into();
-                visuals.widgets.hovered.corner_radius = 5.into();
-                visuals.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, line);
-                visuals.selection.bg_fill = if dark {
-                    Color32::from_rgb(43, 78, 117)
-                } else {
-                    Color32::from_rgb(203, 226, 253)
-                };
+                modal_style(ui);
                 ui.horizontal(|ui| {
                     header_icon(ui, self.action);
                     ui.label(RichText::new(label).strong().size(18.));
@@ -622,36 +580,21 @@ impl Dialog {
             ctx.request_repaint();
             return job;
         }
-        let card = modal.response.rect;
-        let pose = Pose::opening(card, anchor, t);
-        painter.set(scrim, Shape::rect_filled(screen, 0, veil(pose.scrim)));
-        if motion && (self.closed || t < 1.) {
-            let exit = ctx.graphics_mut(|layers| {
-                let list = layers.entry(layer);
-                let begin = scrim.0 + 1;
-                let snapshot = self.closed.then(|| {
-                    Arc::new(Exit {
-                        owner,
-                        start: time,
-                        from: pose,
-                        card,
-                        submitted: job.is_some(),
-                        target: if job.is_some() { progress } else { anchor },
-                        shapes: list.all_entries().skip(begin).cloned().collect(),
-                    })
-                });
-                if t < 1. {
-                    for i in begin..list.next_idx().0 {
-                        list.mutate_shape(ShapeIdx(i), |entry| pose.transform(card, entry));
-                    }
-                }
-                snapshot
-            });
-            if let Some(snapshot) = exit {
-                ctx.data_mut(|d| d.insert_temp(exit_id(), snapshot));
-            }
-            ctx.request_repaint();
-        }
+        paint_modal(
+            ctx,
+            modal.response.rect,
+            anchor,
+            progress,
+            owner,
+            time,
+            t,
+            motion,
+            self.closed,
+            job.is_some(),
+            layer,
+            scrim,
+        );
+
         job
     }
 
@@ -1009,6 +952,181 @@ impl Dialog {
                 ui.label("Updates local Git configuration for all worktrees of this repository. Authentication is separate.");
             }
         }
+    }
+}
+
+fn modal_style(ui: &mut Ui) {
+    ui.spacing_mut().item_spacing = vec2(9., 7.);
+    ui.spacing_mut().button_padding = vec2(11., 5.);
+    ui.spacing_mut().interact_size.y = 29.;
+    ui.style_mut().spacing.window_margin = egui::Margin::same(10);
+    let dark = ui.visuals().dark_mode;
+    let visuals = ui.visuals_mut();
+    let line = if dark {
+        Color32::from_rgb(71, 83, 103)
+    } else {
+        Color32::from_rgb(191, 204, 222)
+    };
+    visuals.hyperlink_color = if dark {
+        Color32::from_rgb(128, 192, 255)
+    } else {
+        Color32::from_rgb(16, 88, 164)
+    };
+    visuals.weak_text_color = Some(if dark {
+        Color32::from_rgb(181, 194, 214)
+    } else {
+        Color32::from_rgb(83, 100, 121)
+    });
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, line);
+    visuals.widgets.inactive.weak_bg_fill = if dark {
+        Color32::from_rgb(49, 57, 70)
+    } else {
+        Color32::from_rgb(248, 250, 253)
+    };
+
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, line);
+    visuals.selection.bg_fill = if dark {
+        Color32::from_rgb(43, 78, 117)
+    } else {
+        Color32::from_rgb(203, 226, 253)
+    };
+
+    ui.visuals_mut().widgets.inactive.corner_radius = 6.into();
+    ui.visuals_mut().widgets.active.corner_radius = 6.into();
+    ui.visuals_mut().widgets.hovered.corner_radius = 6.into();
+}
+fn modal_frame(ctx: &Context) -> egui::Frame {
+    let panel = if ctx.style().visuals.dark_mode {
+        Color32::from_rgb(33, 39, 49)
+    } else {
+        Color32::WHITE
+    };
+
+    egui::Frame::popup(&ctx.style())
+        .inner_margin(20)
+        .fill(panel)
+        .corner_radius(13)
+}
+#[allow(clippy::too_many_arguments)]
+fn paint_modal(
+    ctx: &Context,
+    card: Rect,
+    anchor: Rect,
+    progress: Rect,
+    owner: usize,
+    time: f64,
+    t: f32,
+    motion: bool,
+    closed: bool,
+    submitted: bool,
+    layer: LayerId,
+    scrim: ShapeIdx,
+) {
+    let painter = ctx.layer_painter(layer);
+    let screen = ctx.content_rect();
+    let pose = Pose::opening(card, anchor, t);
+    painter.set(scrim, Shape::rect_filled(screen, 0, veil(pose.scrim)));
+    if motion && (closed || t < 1.) {
+        let exit = ctx.graphics_mut(|layers| {
+            let list = layers.entry(layer);
+            let begin = scrim.0 + 1;
+            let snapshot = closed.then(|| {
+                Arc::new(Exit {
+                    owner,
+                    start: time,
+                    from: pose,
+                    card,
+                    submitted,
+                    target: if submitted { progress } else { anchor },
+                    shapes: list.all_entries().skip(begin).cloned().collect(),
+                })
+            });
+            if t < 1. {
+                for i in begin..list.next_idx().0 {
+                    list.mutate_shape(ShapeIdx(i), |entry| pose.transform(card, entry));
+                }
+            }
+            snapshot
+        });
+        if let Some(snapshot) = exit {
+            ctx.data_mut(|d| d.insert_temp(exit_id(), snapshot));
+        }
+        ctx.request_repaint();
+    }
+}
+
+impl Dialog {
+    /// Settings, accounts, confirmations and the conflict editor share the Git
+    /// dialog frame and motion. Do not dismiss editors on backdrop clicks.
+    pub fn overlay(
+        ctx: &Context,
+        title: &'static str,
+        width: f32,
+        dismiss: bool,
+        body: impl FnOnce(&mut Ui) -> bool,
+    ) -> bool {
+        let id = Id::new(("redgit_overlay", title));
+        let time = now(ctx);
+        let motion = ctx.style().animation_time > 0.;
+        let started = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id.with("entered"), || time));
+        let t = if motion {
+            phase(time - started, OPEN_SECONDS)
+        } else {
+            1.
+        };
+        let area = egui::Modal::default_area(id)
+            .default_size(vec2(500., ctx.content_rect().height() - 34.))
+            .fade_in(false);
+        let layer = area.layer();
+        let scrim = ctx.layer_painter(layer).add(Shape::Noop);
+        let mut sizing = false;
+        let moving = t < 0.78 && ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        let response = egui::Modal::new(id)
+            .area(area)
+            .frame(modal_frame(ctx))
+            .backdrop_color(Color32::TRANSPARENT)
+            .show(ctx, |ui| {
+                sizing = ui.is_sizing_pass();
+                if moving && !sizing {
+                    ui.disable();
+                    ui.set_opacity(1.);
+                }
+                modal_style(ui);
+                ui.set_width(width.min((ctx.content_rect().width() - 64.).max(230.)));
+                let mut close = false;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(title).size(18.).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = dialog_close_button(ui);
+                    });
+                });
+                ui.add_space(3.);
+                let done = body(ui);
+                close || done
+            });
+        let closed = response.inner || (dismiss && !moving && response.should_close());
+        if closed {
+            ctx.data_mut(|d| d.remove::<f64>(id.with("entered")));
+        }
+        if sizing {
+            ctx.request_repaint()
+        } else {
+            paint_modal(
+                ctx,
+                response.response.rect,
+                Rect::NOTHING,
+                Rect::NOTHING,
+                0,
+                time,
+                t,
+                motion,
+                closed,
+                false,
+                layer,
+                scrim,
+            );
+        }
+        closed
     }
 }
 

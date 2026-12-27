@@ -511,7 +511,9 @@ impl Tab {
         surface(ui, area, p.bg, "file_preview", |ui| match &mut self.view {
             Some(Preview::Diff(view, _)) => {
                 if let Some((patch, operation)) = view.show(ui, &mut cfg.split) {
-                    if busy {
+                    if self.pending[6] {
+                        self.errors = "Refreshing this diff. Try again after it updates.".into();
+                    } else if busy {
                         self.errors = "Wait for the current Git operation to finish.".to_owned();
                     } else {
                         let job = Job::patch(patch, &operation);
@@ -543,6 +545,13 @@ impl Tab {
                 });
             }
             None if self.pending[6] => {
+                if self
+                    .preview_started
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(160))
+                {
+                    ui.ctx().request_repaint_after(Duration::from_millis(50));
+                    return;
+                }
                 ui.put(
                     Rect::from_center_size(area.center(), vec2(20., 20.)),
                     Spinner::new().color(p.muted),

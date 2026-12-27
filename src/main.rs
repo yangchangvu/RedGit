@@ -51,7 +51,28 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "RedGit",
         options,
-        Box::new(|cc| Ok(Box::new(app::App::new(&cc.egui_ctx)))),
+        Box::new(|cc| {
+            #[cfg(windows)]
+            if let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(cc)
+                && let raw_window_handle::RawWindowHandle::Win32(win) = handle.as_raw()
+            {
+                use windows_sys::Win32::Graphics::Dwm::{
+                    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+                };
+                let corners = DWMWCP_ROUND;
+                // SAFETY: the native window is live throughout the callback. DWM
+                // reads one i32 synchronously; older Windows may ignore it.
+                unsafe {
+                    DwmSetWindowAttribute(
+                        win.hwnd.get() as _,
+                        DWMWA_WINDOW_CORNER_PREFERENCE as _,
+                        std::ptr::from_ref(&corners).cast(),
+                        std::mem::size_of_val(&corners) as u32,
+                    );
+                }
+            }
+            Ok(Box::new(app::App::new(&cc.egui_ctx)))
+        }),
     )
 }
 

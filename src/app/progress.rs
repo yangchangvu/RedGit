@@ -84,7 +84,89 @@ fn compact_phase(phase: &str) -> &str {
     }
 }
 
+// Let the closing dialog reach the toolbar before unfolding the status.
+// A quick command can finish during the handoff. Its result then occupies
+// the same slot, without ever flashing a progress indicator.
+fn ease(t: f32) -> f32 {
+    let x = t.clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+fn unfold(age: f32, completed: Option<f32>, motion: bool) -> (f32, f32) {
+    let retract = completed.map_or(0., |elapsed| ease((elapsed - 1.50) / 0.35));
+    if !motion {
+        return if completed.is_some_and(|s| s >= 1.5) {
+            (0., 0.)
+        } else {
+            (1., 1.)
+        };
+    }
+    let spread = ease((age - 0.215) / 0.385);
+    let reveal = ease((age - 0.235) / 0.28);
+    (spread * (1. - retract), reveal * (1. - retract))
+}
+
 impl Activity {
+    pub(super) fn network(&self) -> bool {
+        matches!(
+            self.title.as_str(),
+            "Fetch"
+                | "Pull"
+                | "Push"
+                | "Match remote"
+                | "Clone repository"
+                | "Git LFS"
+                | "Update submodules"
+        )
+    }
+    pub(super) fn dock(&self, ctx: &Context, idle: Rect, full: Rect, motion: bool) -> (Rect, f32) {
+        if !self.network() {
+            return (full, if self.finished.is_some() { 0. } else { 1. });
+        }
+        let age = self.started.map_or(0., |t| t.elapsed().as_secs_f32());
+        let done = self.finished.map(|(t, _)| t.elapsed().as_secs_f32());
+        let (spread, alpha) = unfold(age, done, motion);
+        if motion && (age < 0.61 || done.is_some_and(|v| (1.49..1.86).contains(&v))) {
+            ctx.request_repaint_after(Duration::from_millis(16))
+        } else if let Some(t) = done
+            && t < 1.5
+        {
+            ctx.request_repaint_after(Duration::from_secs_f32(1.5 - t))
+        }
+        let width = idle.width() + (full.width() - idle.width()) * spread;
+        (
+            Rect::from_center_size(full.center(), vec2(width, full.height())),
+            alpha,
+        )
+    }
+    pub(super) fn result_pill(&mut self, ui: &mut Ui, rect: Rect, p: Palette, tab_id: usize) {
+        if let Some((_, ok)) = self.finished {
+            let (color, state) = if ok {
+                (p.green, "completed")
+            } else {
+                (p.red, "stopped or failed")
+            };
+            ui.painter().rect_filled(rect, 13, p.bg);
+            ui.painter().rect_stroke(
+                rect,
+                13,
+                (1., color.gamma_multiply(0.6)),
+                StrokeKind::Inside,
+            );
+            let resp = ui
+                .interact(rect, Id::new(("git-result", tab_id)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if resp.clicked() {
+                self.expanded = !self.expanded;
+            }
+            let line = format!("{} {}  ·  {}", self.title, state, elapsed(self.duration()));
+            let heading = ui.painter().layout_no_wrap(line, bold(12.5), color);
+            let pos = rect.center() - heading.size() * 0.5;
+            ui.painter()
+                .with_clip_rect(ui.clip_rect().intersect(rect.shrink(3.)))
+                .galley(pos, heading, color);
+        }
+    }
+
     pub(super) fn start(&mut self, title: &str, context: &str) {
         *self = Self {
             title: title.to_owned(),
@@ -220,7 +302,7 @@ impl Activity {
         let paint = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         paint.rect_filled(
             rect,
-            5,
+            13,
             if self.expanded {
                 p.select
             } else if response.hovered() {
@@ -231,7 +313,7 @@ impl Activity {
         );
         paint.rect_stroke(
             rect,
-            5,
+            13,
             Stroke::new(1_f32, if response.has_focus() { p.blue } else { p.line }),
             StrokeKind::Inside,
         );
@@ -411,9 +493,11 @@ impl Activity {
             .pivot(Align2::CENTER_TOP)
             .fixed_pos(pos2(rect.center().x, rect.bottom() + 5.))
             .movable(false)
+            .fade_in(ui.style().animation_time > 0.)
             .show(ui.ctx(), |ui| {
                 Frame::popup(ui.style())
-                    .inner_margin(12)
+                    .inner_margin(15)
+                    .corner_radius(13)
                     .fill(p.bg)
                     .stroke(Stroke::new(1_f32, p.line))
                     .show(ui, |ui| {
@@ -523,6 +607,20 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toolbar_handoff_has_no_flash_or_jump() {
+        assert_eq!(unfold(0., None, true), (0., 0.));
+        let mut prev = (0., 0.);
+        for i in 0..90 {
+            let x = unfold(i as f32 / 100., None, true);
+            assert!(x.0 >= prev.0 && x.1 >= prev.1 && x.0 - prev.0 < 0.05 && x.1 - prev.1 < 0.06);
+            prev = x;
+        }
+        assert_eq!(prev, (1., 1.));
+        assert_eq!(unfold(3., Some(2.), true), (0., 0.));
+        assert_eq!(unfold(0., None, false), (1., 1.));
+    }
 
     #[test]
     fn phase_percentage_is_never_reused_as_total_progress() {

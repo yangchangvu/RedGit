@@ -183,6 +183,23 @@ fn desktop_mouse_git_and_cache() {
     click(&mut app, &ctx, 346., 191.);
     until(&mut app, &ctx, |t| t.view.is_some());
     assert!(app.tabs[0].selected.contains("app.ini"));
+    let diff_ptr = |t: &Tab| match &t.view {
+        Some(Preview::Diff(v, _)) => std::ptr::from_ref(&**v),
+        _ => panic!("missing text diff"),
+    };
+    let original = diff_ptr(&app.tabs[0]);
+    app.tabs[0].load_panel(&app.pool);
+    assert_eq!(
+        diff_ptr(&app.tabs[0]),
+        original,
+        "never blank a diff during refresh"
+    );
+    until(&mut app, &ctx, |t| !t.pending[6]);
+    assert_eq!(
+        diff_ptr(&app.tabs[0]),
+        original,
+        "unchanged content must retain the same view"
+    );
     assert!(
         !app.tabs[0].busy(),
         "A single selection must not stage the file"

@@ -68,6 +68,11 @@ pub struct DiffView {
 }
 
 impl DiffView {
+    pub fn same_content(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.mode == other.mode
+            && self.doc.as_str() == other.doc.as_str()
+    }
     pub fn set(&mut self, path: &str, raw: &str, mode: &str) {
         if self.path == path && self.mode == mode && self.doc.as_str() == raw {
             return;

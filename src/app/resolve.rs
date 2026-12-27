@@ -276,7 +276,6 @@ impl Resolver {
         ui.set_width((ctx.content_rect().width() - 64.).clamp(290., 1050.));
         ui.spacing_mut().item_spacing = vec2(6., 6.);
         ui.horizontal(|ui| {
-            ui.heading("Resolve conflicts");
             ui.add(Label::new(RichText::new(&self.path).color(p.muted)).truncate())
                 .on_hover_text(&self.path);
         });
@@ -317,7 +316,7 @@ impl Resolver {
             }
             ui.weak(format!("{count} resolved"));
         });
-        let height = ((ctx.content_rect().height() - 292.) / 2.).clamp(58., 290.);
+        let height = ((ctx.content_rect().height() - 360.) / 2.).clamp(58., 290.);
         let h = &mut self.chunks[self.active];
         ui.push_id(self.active, |ui| {
             ui.columns(2, |cols| {
@@ -432,15 +431,14 @@ impl Resolver {
         close
     }
     pub(super) fn show(&mut self, ctx: &Context) -> bool {
-        let modal = Modal::new(Id::new("resolve_text"))
-            .frame(Frame::popup(&ctx.style()).corner_radius(8).inner_margin(16))
-            .backdrop_color(Color32::from_black_alpha(76))
-            .show(ctx, |ui| self.editor(ui, ctx));
+        let closed = super::Dialog::overlay(ctx, "Resolve conflicts", 1050., false, |ui| {
+            self.editor(ui, ctx)
+        });
         // A click outside must not silently discard manual edits.
         if ctx.input(|i| i.key_pressed(Key::Escape)) && self.confirming {
             self.confirming = false;
         }
-        modal.inner
+        closed
     }
 }
 
@@ -493,7 +491,7 @@ mod tests {
             );
         }
         let modal = ctx
-            .memory(|m| m.area_rect(Id::new("resolve_text")))
+            .memory(|m| m.area_rect(Id::new(("redgit_overlay", "Resolve conflicts"))))
             .unwrap();
         assert!(screen.contains_rect(modal), "{modal:?}");
     }

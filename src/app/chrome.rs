@@ -168,13 +168,16 @@ impl App {
         let y = r.top();
         let x = r.left();
         let end = r.right();
-        let menu_rect = box_at(x + 6., y + 2., 352., 29.);
+        let menu_rect = box_at(x + 10., y + 2., 365., 29.);
         let mut bar = ui.new_child(
             UiBuilder::new()
                 .max_rect(menu_rect)
                 .layout(Layout::left_to_right(Align::Center)),
         );
         MenuBar::new().ui(&mut bar, |ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            ui.spacing_mut().button_padding = vec2(8., 4.);
+            ui.spacing_mut().interact_size.y = 25.;
             ui.menu_button("File", |ui| {
                 menu_cmd(
                     ui,
@@ -274,7 +277,7 @@ impl App {
                 ui.weak(format!("RedGit {}", env!("CARGO_PKG_VERSION")));
             });
         });
-        let drag = box_at(x + 345., y + 1., r.width() - 693., 31.);
+        let drag = box_at(x + 372., y + 1., r.width() - 720., 31.);
         let title = ui.interact(drag, ui.id().with("title"), Sense::click_and_drag());
         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         if title.drag_started() {
@@ -346,11 +349,11 @@ impl App {
         .iter()
         .enumerate()
         {
-            let rect = box_at(end - 138. + idx as f32 * 46., y + 1., 46., 31.);
+            let rect = box_at(end - 139. + idx as f32 * 45., y + 3., 42., 26.);
             let resp = hit(ui, rect, ("titlebar", idx), p, false);
             let close = idx == 2 && resp.hovered();
             if close {
-                ui.painter().rect_filled(rect, 0, rgb(0xc42b1c));
+                ui.painter().rect_filled(rect, 7, rgb(0xc42b1c));
             }
             icon(
                 ui,
@@ -367,12 +370,11 @@ impl App {
                 })
             }
         }
-        let tool = box_at(x, y + 33., r.width(), 48.);
-        ui.painter().rect_filled(tool, 0, p.soft);
-        ui.painter()
-            .hline(tool.x_range(), tool.top(), Stroke::new(1_f32, p.line));
+        let tool = box_at(x + 5., y + 33., r.width() - 10., 48.);
+        ui.painter().rect_filled(tool, 9, p.soft);
+
         let narrow = r.width() < 1100.;
-        let mut xx = x + 5.;
+        let mut xx = x + 9.;
         let name = t
             .profile
             .as_ref()
@@ -402,12 +404,12 @@ impl App {
             } else if narrow {
                 51.
             } else {
-                60.
+                64.
             };
             if idx == 6 {
                 xx = end - 4. * w - 98.
             }
-            let btn = box_at(xx, y + 36., w, 43.);
+            let btn = box_at(xx + 2., y + 36., w - 4., 43.);
             if (1..=5).contains(&idx) {
                 self.toolbar_buttons[idx - 1] = btn;
             }
@@ -503,15 +505,25 @@ impl App {
         }
         let room = (r.width() - 2. * (self.toolbar_buttons[4].right() - x + 8.)).clamp(162., 382.);
         let mid = Rect::from_center_size(tool.center(), vec2(room.min(245.), 40.));
-        self.progress_rect = Rect::from_center_size(tool.center(), vec2(room, 40.));
+        let full = Rect::from_center_size(tool.center(), vec2(room, 40.));
+        self.progress_rect = mid;
         let t = &mut self.tabs[self.active];
-        if let Some(cancel) = &t.cancel {
-            t.activity
-                .show(ui, self.progress_rect, p, cancel, cfg.motion, t.id);
-        } else if t.ready {
-            ui.painter().rect_filled(mid, 5, p.gap.gamma_multiply(0.65));
-            let hover =
-                hit(ui, mid, "central", p, false).on_hover_text(t.root.display().to_string());
+        let (dock, alpha) = t.activity.dock(ui.ctx(), mid, full, cfg.motion);
+        if t.ready && alpha < 1. {
+            let mut child = ui.new_child(UiBuilder::new().id_salt("repository-pill").max_rect(mid));
+            child.set_opacity(1. - alpha);
+            if alpha > 0. || t.busy() {
+                child.disable();
+                child.set_opacity(1. - alpha);
+            }
+            let ui = &mut child;
+            ui.painter().rect_filled(mid, 13, p.gap.gamma_multiply(0.8));
+            let hover = ui
+                .interact(mid, ui.id().with("central"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if hover.hovered() {
+                ui.painter().rect_filled(mid, 13, p.hover);
+            }
             if hover.clicked() {
                 cmds.push(Cmd::Quick)
             }
@@ -539,10 +551,23 @@ impl App {
                 p.muted,
             );
         }
-        if !t.busy() {
-            t.activity.completed(ui, mid, p, t.id);
+        if alpha > 0. {
+            let mut status = ui.new_child(UiBuilder::new().id_salt("progress-pill").max_rect(dock));
+            if alpha < 0.65 {
+                status.disable();
+            }
+            status.set_opacity(alpha);
+            if let Some(cancel) = &t.cancel {
+                t.activity
+                    .show(&mut status, dock, p, cancel, cfg.motion, t.id);
+            } else {
+                t.activity.result_pill(&mut status, dock, p, t.id);
+            }
         }
-        let tabbar = box_at(x + 12., y + 84., r.width() - 55., 26.);
+        if !t.busy() {
+            t.activity.completed(ui, dock, p, t.id);
+        }
+        let tabbar = box_at(x + 10., y + 84., r.width() - 55., 26.);
         surface(ui, tabbar, Color32::TRANSPARENT, "tabs", |ui| {
             ScrollArea::horizontal()
                 .auto_shrink([false, false])
@@ -558,7 +583,7 @@ impl App {
                             let body = box_at(rect.left(), rect.top(), w - 23., 24.);
                             let resp = hit(ui, body, ("tab", tab.id), p, false);
                             if i == self.active {
-                                ui.painter().rect_filled(rect, 4, p.bg);
+                                ui.painter().rect_filled(rect, 7, p.bg);
                                 let key = ui.id().with("tab_scroll");
                                 if ui.data_mut(|d| d.get_temp::<usize>(key)) != Some(tab.id) {
                                     ui.scroll_to_rect(rect, None);

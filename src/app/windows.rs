@@ -2,102 +2,17 @@ use super::Popup;
 use super::*;
 use std::collections::HashMap;
 
-fn overlay_close_button(ui: &mut Ui) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(28., 28.), Sense::click());
-    let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Close"));
-    let dark = ui.visuals().dark_mode;
-    let hot = response.hovered() || response.has_focus();
-    let pressed = response.is_pointer_button_down_on();
-    let amt = ui.ctx().animate_bool(response.id.with("hover"), hot);
-    let paint = ui.painter();
-    let (danger_bg, danger_border, danger_fg) = if dark {
-        (
-            Color32::from_rgba_unmultiplied(235, 87, 94, if pressed { 66 } else { 42 }),
-            Color32::from_rgba_unmultiplied(255, 128, 134, 110),
-            Color32::from_rgb(255, 148, 152),
-        )
-    } else {
-        (
-            Color32::from_rgba_unmultiplied(200, 48, 56, if pressed { 44 } else { 26 }),
-            Color32::from_rgba_unmultiplied(200, 48, 56, 85),
-            Color32::from_rgb(196, 43, 28),
-        )
-    };
-    let idle_fill = if dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 10)
-    } else {
-        Color32::from_rgba_unmultiplied(25, 40, 61, 10)
-    };
-    let idle_stroke = ui
-        .visuals()
-        .widgets
-        .inactive
-        .bg_stroke
-        .color
-        .gamma_multiply(0.55);
-    let fill = if amt > 0. {
-        idle_fill.lerp_to_gamma(danger_bg, amt)
-    } else {
-        idle_fill
-    };
-    let border = if response.has_focus() {
-        ui.visuals().hyperlink_color
-    } else if amt > 0. {
-        idle_stroke.lerp_to_gamma(danger_border, amt)
-    } else {
-        idle_stroke
-    };
-    paint.rect(
-        rect,
-        6,
-        fill,
-        Stroke::new(if response.has_focus() { 1.5 } else { 1.0_f32 }, border),
-        StrokeKind::Inside,
-    );
-    let fg = ui.visuals().weak_text_color().lerp_to_gamma(danger_fg, amt);
-    let c = rect.center();
-    let r = 4.25;
-    let stroke = Stroke::new(1.6_f32, fg);
-    paint.line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
-    paint.line_segment([c + vec2(r, -r), c + vec2(-r, r)], stroke);
-    let clicked = response.clicked();
-    response.on_hover_text("Close  ·  Esc");
-    clicked
-}
-
 fn overlay(
     ctx: &Context,
     title: &'static str,
     width: f32,
-    content: impl FnOnce(&mut Ui) -> bool,
+    body: impl FnOnce(&mut Ui) -> bool,
 ) -> bool {
-    let modal = Modal::new(Id::new(("redgit_overlay", title)))
-        .frame(
-            Frame::popup(&ctx.style())
-                .corner_radius(11)
-                .inner_margin(17),
-        )
-        .backdrop_color(Color32::from_black_alpha(76))
-        .show(ctx, |ui| {
-            ui.set_width(width.min((ctx.content_rect().width() - 55.).max(240.)));
-            ui.spacing_mut().item_spacing = vec2(7., 6.);
-            ui.spacing_mut().button_padding = vec2(10., 4.);
-            let mut close = false;
-            ui.horizontal(|ui| {
-                ui.heading(title);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = overlay_close_button(ui);
-                });
-            });
-            ui.separator();
-            close || content(ui)
-        });
-    modal.should_close() || modal.inner
+    Dialog::overlay(ctx, title, width, true, body)
 }
 
 fn available(ui: &Ui) -> f32 {
-    (ui.ctx().content_rect().height() - 165.).clamp(120., 550.)
+    (ui.ctx().content_rect().height() - 202.).clamp(120., 550.)
 }
 
 fn primary(ui: &mut Ui, title: &str, fill: Color32) -> bool {
@@ -107,7 +22,7 @@ fn primary(ui: &mut Ui, title: &str, fill: Color32) -> bool {
                 .fill(fill)
                 .stroke(Stroke::NONE)
                 .corner_radius(6)
-                .min_size(vec2(82., 28.)),
+                .min_size(vec2(92., 32.)),
         )
         .on_hover_cursor(CursorIcon::PointingHand);
     if resp.hovered() || resp.has_focus() {
@@ -195,7 +110,7 @@ impl App {
         };
         let (title, width) = match view {
             Popup::Update => ("Check for Updates", 410.),
-            Popup::Preferences => ("Preferences", 430.),
+            Popup::Preferences => ("Preferences", 512.),
             Popup::Workspace => ("Workspaces", 438.),
             Popup::Quick => ("Quick Launch", 562.),
             Popup::Help => ("Keyboard shortcuts", 445.),
@@ -273,18 +188,23 @@ impl App {
                         }
                     }
                 });
-                let mut reduce = !cfg.motion;
-                if ui.checkbox(&mut reduce, "Reduce motion").changed() {
-                    cfg.motion = !reduce;
-                }
-                ui.checkbox(&mut cfg.compact, "Compact sidebar");
-                ui.checkbox(&mut cfg.right, "Show commit details on the right");
-                ui.checkbox(&mut cfg.split, "Side-by-side diff");
-                ui.checkbox(&mut cfg.tree, "Group changed files in a tree");
+                ui.columns(2,|cols|{
+                    let mut reduce = !cfg.motion;
+                    if cols[0].checkbox(&mut reduce,"Reduce motion").changed(){cfg.motion = !reduce;}
+                    cols[0].checkbox(&mut cfg.compact,"Compact sidebar");
+                    cols[0].checkbox(&mut cfg.tree,"Group files by folder");
+                    cols[1].checkbox(&mut cfg.right,"Commit details on the right");
+                    cols[1].checkbox(&mut cfg.split,"Side-by-side diff");
+                    if cols[1].button("Reset panel sizes").clicked(){
+                        let base=Config::default();
+                        cfg.sidebar=base.sidebar;cfg.history=base.history;cfg.file_width=base.file_width;
+                        cfg.commit_h=base.commit_h;cfg.detail_width=base.detail_width;cfg.stage_ratio=base.stage_ratio;
+                    }
+                });
                 ui.separator();
                 ui.strong("Repositories");
-                ui.checkbox(&mut cfg.restore, "Reopen the last workspace on startup");
-                ui.checkbox(&mut cfg.watch, "Refresh when files change");
+                ui.checkbox(&mut cfg.restore,"Reopen the last workspace on startup");
+                ui.checkbox(&mut cfg.watch,"Refresh when files change");
                 ui.horizontal(|ui|{
                     ui.label("Check upstream");
                     ComboBox::from_id_salt("auto_fetch").selected_text(if cfg.fetch_minutes==0{"Off".to_string()}else{format!("Every {} min",cfg.fetch_minutes)}).show_ui(ui,|ui|{
@@ -310,15 +230,6 @@ impl App {
                     Label::new(RichText::new(redgit::git_exe().display().to_string()).monospace())
                         .wrap(),
                 );
-                if ui.button("Reset panel sizes").clicked() {
-                    let base = Config::default();
-                    cfg.sidebar = base.sidebar;
-                    cfg.history = base.history;
-                    cfg.file_width = base.file_width;
-                    cfg.commit_h = base.commit_h;
-                    cfg.detail_width = base.detail_width;
-                    cfg.stage_ratio = base.stage_ratio;
-                }
             });
         if old != (cfg.tree, cfg.watch, cfg.limit) {
             for tab in &mut self.tabs {

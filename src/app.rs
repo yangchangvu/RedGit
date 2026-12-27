@@ -81,6 +81,8 @@ struct Tab {
     cache: VecDeque<(File, Preview)>,
     file: Option<File>,
     view: Option<Preview>,
+    preview_started: Option<Instant>,
+    preview_dirty: bool,
     failed_diff: String,
     local_file: Option<File>,
     message: String,
@@ -163,6 +165,8 @@ impl Tab {
         )
     }
     fn clear_file(&mut self) {
+        self.preview_started = None;
+        self.preview_dirty = false;
         self.invalidate(6);
         self.failed_diff.clear();
         if let (Some(f), Some(v)) = (self.file.take(), self.view.take())
@@ -183,6 +187,9 @@ impl Tab {
                 tip.into()
             };
         }
+        if self.file.as_ref() == Some(&file) && (self.pending[6] || self.view.is_some()) {
+            return;
+        }
         self.clear_file();
         if self.page == Page::Local {
             self.local_file = Some(file.clone());
@@ -190,6 +197,7 @@ impl Tab {
         if let Some(i) = self.cache.iter().position(|(f, _)| f == &file) {
             self.view = self.cache.remove(i).map(|(_, v)| v);
         } else {
+            self.preview_started = Some(Instant::now());
             self.read(pool, Read::File(file.clone()));
         }
         self.file = Some(file);
@@ -225,12 +233,27 @@ impl Tab {
         }
     }
     fn load_panel(&mut self, pool: &Pool) {
-        self.clear_file();
         if self.page == Page::Local {
-            if let Some(f) = self.local_file.clone() {
-                self.show_file(pool, f)
+            if let Some(file) = self.local_file.clone() {
+                if self.file.as_ref() == Some(&file) {
+                    if self.pending[6] {
+                        self.preview_dirty = true;
+                        return;
+                    }
+                    // Revalidate in place without resetting the scroll position.
+                    self.failed_diff.clear();
+                    self.preview_started = Some(Instant::now());
+                    self.read(pool, Read::File(file));
+                } else {
+                    self.show_file(pool, file);
+                }
+            } else {
+                self.clear_file()
             }
-        } else if self.panel == Panel::Tree {
+            return;
+        }
+        self.clear_file();
+        if self.panel == Panel::Tree {
             if !self.revision().is_empty() && !self.pending[5] && self.tree.is_empty() {
                 self.read(pool, Read::Tree(self.revision().into()))
             }
@@ -404,7 +427,14 @@ impl Tab {
             Data::Tree(files) => self.tree = files,
             Data::File(f, v) => {
                 if self.file.as_ref() == Some(&f) {
-                    self.view = Some(v)
+                    self.preview_started = None;
+                    let same = matches!((&self.view,&v),(Some(Preview::Diff(a,_)),Preview::Diff(b,_)) if a.same_content(b));
+                    if !same {
+                        self.view = Some(v);
+                    }
+                    if std::mem::take(&mut self.preview_dirty) && self.page == Page::Local {
+                        self.load_panel(pool);
+                    }
                 }
             }
             Data::Profiles(_) => {}
@@ -668,6 +698,9 @@ impl App {
             if matches!(mode.as_str(), "changes" | "image") {
                 t.page = Page::Local
             }
+            if mode == "preferences" {
+                app.popup = Some(Popup::Preferences);
+            }
             if mode == "updates" {
                 app.popup = Some(Popup::Update);
                 app.updater.check(ctx);
@@ -771,6 +804,8 @@ impl App {
                         Err(_) if i == 8 => {}
                         Err(e) => {
                             if i == 6 {
+                                tab.view = None;
+                                tab.preview_started = None;
                                 tab.failed_diff = e
                             } else {
                                 tab.failed = i == 0;
@@ -866,6 +901,7 @@ impl App {
                         t.refresh(&self.pool);
                         t.errors = error;
                     }
+                    let network = t.activity.network();
                     if ok && let Some(p) = path {
                         let old = self.active;
                         self.active = i;
@@ -878,7 +914,7 @@ impl App {
                         self.toast(
                             "Matched remote. See Tools → Git operations for recovery details.",
                         )
-                    } else if ok {
+                    } else if ok && (!network || self.active != i) {
                         self.toast(format!("{title} completed"))
                     }
                     if push && self.active == i {
@@ -1103,23 +1139,28 @@ impl App {
         if !self.captured
             && ready
             && self.dialog.is_none()
+            && self.popup.is_none()
             && matches!(
                 mode.as_str(),
-                "pull" | "match" | "push" | "fetch" | "branch" | "checkout" | "merge"
+                "accounts" | "pull" | "match" | "push" | "fetch" | "branch" | "checkout" | "merge"
             )
             && start.elapsed() < Duration::from_secs(10)
         {
-            self.cmds.push(Cmd::Action(
-                match mode.as_str() {
-                    "pull" | "match" => Action::Pull,
-                    "fetch" => Action::Fetch,
-                    "checkout" => Action::Checkout,
-                    "branch" => Action::Branch,
-                    "merge" => Action::Merge,
-                    _ => Action::Push,
-                },
-                String::new(),
-            ));
+            if mode == "accounts" {
+                self.cmds.push(Cmd::Accounts)
+            } else {
+                self.cmds.push(Cmd::Action(
+                    match mode.as_str() {
+                        "pull" | "match" => Action::Pull,
+                        "fetch" => Action::Fetch,
+                        "checkout" => Action::Checkout,
+                        "branch" => Action::Branch,
+                        "merge" => Action::Merge,
+                        _ => Action::Push,
+                    },
+                    String::new(),
+                ));
+            }
             let demo_match = mode == "match";
             self.dispatch(ctx);
             if demo_match && let Some(d) = &mut self.dialog {
@@ -1252,9 +1293,7 @@ impl eframe::App for App {
                 let r = ui.max_rect();
                 if modal {
                     ui.disable();
-                    if self.dialog.is_some() {
-                        ui.set_opacity(1.0)
-                    }
+                    ui.set_opacity(1.0);
                 }
                 self.content(ui, r);
                 if !modal {
