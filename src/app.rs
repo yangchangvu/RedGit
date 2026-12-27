@@ -49,6 +49,8 @@ struct Tab {
     opened: Option<Instant>,
     first_page: bool,
     history_due: bool,
+    network_settle: Option<Instant>,
+    check_tips: bool,
     id: usize,
     root: PathBuf,
     dir: PathBuf,
@@ -134,6 +136,8 @@ impl Tab {
         if !self.ready {
             return;
         }
+        self.network_settle = None;
+        self.check_tips = false;
         self.errors.clear();
         if !self.pending[1] {
             self.read(pool, Read::Status);
@@ -337,9 +341,13 @@ impl Tab {
             Data::Refs(refs) => {
                 let previous = self.history_scope();
                 let first = self.refs.branch.is_empty();
+                let check = std::mem::take(&mut self.check_tips);
+                let tips_changed = check && self.refs.snapshot != refs.snapshot;
+                let update_stash = !check || self.refs.stashes != refs.stashes;
                 self.refs = *refs;
-                if self.history_scope() != previous
-                    && (!first || self.refs.behind > 0 || self.refs.branch == "HEAD")
+                if tips_changed
+                    || self.history_scope() != previous
+                        && (!first || self.refs.behind > 0 || self.refs.branch == "HEAD")
                 {
                     if self.pending[3] {
                         self.history_due = true
@@ -347,7 +355,7 @@ impl Tab {
                         self.history(pool)
                     }
                 }
-                if self.page == Page::Stash {
+                if update_stash && self.page == Page::Stash {
                     let s = self
                         .refs
                         .stashes
@@ -486,7 +494,26 @@ impl Tab {
                 self.changed.get_or_insert_with(Instant::now);
             }
         }
+        // Merge watcher bursts with the completion event. Leave the current
+        // view usable while the status pill is expanding. A no-op Pull only
+        // rechecks refs and status and never touches the current selection.
+        if let Some(end) = self.network_settle
+            && !self.busy()
+        {
+            let wait = end.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                self.network_settle = None;
+                self.changed = None;
+                self.refresh_flags = 0;
+                self.check_tips = true;
+                self.read(pool, Read::Refs);
+                self.read(pool, Read::Status);
+            } else {
+                ctx.request_repaint_after(wait)
+            }
+        }
         if let Some(t) = self.changed
+            && self.network_settle.is_none()
             && !self.busy()
         {
             if t.elapsed() >= Duration::from_millis(240) && !self.pending[1] {
@@ -866,7 +893,7 @@ impl App {
                     if ok
                         && matches!(
                             title.as_str(),
-                            "Checkout" | "Match remote" | "Pull" | "Commit" | "Reset branch"
+                            "Checkout" | "Match remote" | "Commit" | "Reset branch"
                         )
                     {
                         t.go_head = true;
@@ -910,7 +937,11 @@ impl App {
                         t.description.clear();
                         t.amend = false
                     }
-                    if matches!(
+                    if ok && matches!(title.as_str(), "Pull" | "Push" | "Fetch") {
+                        let delay = if self.cfg.motion { 420 } else { 90 };
+                        t.network_settle = Some(Instant::now() + Duration::from_millis(delay));
+                        ctx.request_repaint();
+                    } else if matches!(
                         title.as_str(),
                         "Stage"
                             | "Unstage"

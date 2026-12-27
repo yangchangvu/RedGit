@@ -4,6 +4,12 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Menu và chuyển động (v0.2.14)
+
+- Bấm File, View, Repository, Window hoặc Help để mở menu, rồi rê ngang để đổi mục mà không cần bấm lần nữa. Esc đóng menu. Khi không có menu nào đang mở, rê chuột không bật menu.
+- Khi Pull thành công, RedGit giữ bộ lọc, vị trí cuộn và commit đang xem nếu commit đó vẫn còn trong danh sách. Nếu muốn chuyển về đầu nhánh, nhấn Ctrl+0. Các thay đổi liên tiếp của Git được gộp lại, chỉ tải lại lịch sử khi các ref thực sự thay đổi.
+- Thời gian mở và thu hộp thoại được tách khỏi việc chạy lệnh. **Preferences → Reduce motion** tắt hiệu ứng.
+
 ## Lịch sử và tùy chọn (v0.2.13)
 
 **History** mặc định hiển thị các commit có thể đến được từ HEAD và nhánh upstream đang theo dõi. Nhánh cục bộ cũ, tag cũ hoặc nhánh remote đã ngừng theo dõi có thể còn trên máy sau khi máy chủ viết lại lịch sử. Chúng không tự động thêm các dòng lịch sử riêng vào chế độ này. Khi detached, ứng dụng hiển thị thêm lịch sử nhánh local gợi ý quay lại nếu có.

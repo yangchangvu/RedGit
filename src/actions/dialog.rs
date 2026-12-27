@@ -126,9 +126,9 @@ fn warning(ui: &mut Ui, msg: &str) {
     ui.colored_label(ui.visuals().warn_fg_color, msg);
 }
 
-const OPEN_SECONDS: f64 = 0.360;
-const SUBMIT_SECONDS: f64 = 0.410;
-const CANCEL_SECONDS: f64 = 0.245;
+const OPEN_SECONDS: f64 = 0.395;
+const SUBMIT_SECONDS: f64 = 0.465;
+const CANCEL_SECONDS: f64 = 0.290;
 
 fn exit_id() -> Id {
     Id::new("redgit_git_dialog_exit")
@@ -184,8 +184,10 @@ impl Pose {
         let t = t.clamp(0., 1.);
         // Ease out after a short acceleration. Both endpoint velocities
         // vanish. Position settles slightly ahead of the card's expansion.
-        let travel = 1. - (1. - t).powi(3) * (1. + 3. * t);
-        let grow = smooth(t + 0.50 * t * (1. - t));
+        let u = t + 0.28 * t * (1. - t);
+        // Quintic easing brings both velocity and acceleration to zero at rest.
+        let travel = (u * u * u * (10. + u * (6. * u - 15.))).clamp(0., 1.);
+        let grow = smooth(t + 0.24 * t * (1. - t));
         Self {
             center: travel_center(start, card.center(), travel),
             scale: mix(scale, 1., grow),
@@ -212,7 +214,7 @@ impl Pose {
         let (target, scale) = Self::dock(card, dock);
         let bias = if submitted { 0.04 } else { 0.22 };
         let travel = smooth(t + bias * t * (1. - t));
-        let shrink = smooth(t + 0.32 * t * (1. - t));
+        let shrink = smooth(t + 0.16 * t * (1. - t));
         let fade_at = if submitted { 0.10 } else { 0.08 };
         Self {
             center: travel_center(from.center, target, travel),

@@ -13,6 +13,80 @@ fn lane_color(i: usize) -> Color32 {
         0xeb9400, 0x398be1, 0x8c59c8, 0x15a07a, 0xda496b, 0x5b91ae, 0xc69432,
     ][i % 7])
 }
+// Fixed-height items wrap as units, with the type aligned to one row
+// instead of relying on different link, label and monospace widget baselines.
+fn metadata_row(ui: &mut Ui, parents: &[String], refs: &str, p: Palette) -> Option<String> {
+    let mut jump = None;
+    let max_width = ui.available_width().max(1.);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6., 4.);
+        ui.spacing_mut().interact_size.y = 22.;
+        let item = |ui: &mut Ui, value: &str, chip: bool, link: bool| {
+            let color = if link {
+                p.blue
+            } else if chip {
+                p.text
+            } else {
+                p.muted
+            };
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                value.into(),
+                FontId::proportional(12.),
+                color,
+            );
+            let pad = if chip { 7. } else { 0. };
+            job.wrap.max_width = (max_width - pad * 2.).clamp(1., 222.);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let g = ui.painter().layout_job(job);
+            let (r, resp) = ui.allocate_exact_size(
+                vec2(g.size().x.ceil() + 2. * pad, 22.),
+                if link { Sense::click() } else { Sense::hover() },
+            );
+            if chip {
+                ui.painter()
+                    .rect_filled(r.shrink2(vec2(0., 1.)), 5, p.select);
+            }
+            if link && resp.hovered() {
+                ui.painter()
+                    .hline(r.x_range(), r.bottom() - 2., (1., color));
+            }
+            let elided = g.elided;
+            ui.painter().galley(r.center() - g.size() * 0.5, g, color);
+            if elided {
+                resp.on_hover_text(value)
+            } else {
+                resp
+            }
+        };
+        if !parents.is_empty() {
+            item(
+                ui,
+                if parents.len() == 1 {
+                    "Parent"
+                } else {
+                    "Parents"
+                },
+                false,
+                false,
+            );
+            for sha in parents {
+                if item(ui, &sha[..sha.len().min(10)], false, true)
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(sha)
+                    .clicked()
+                {
+                    jump = Some(sha.clone())
+                }
+            }
+        }
+        for label in refs.split(", ").filter(|v| !v.is_empty()) {
+            item(ui, label.trim_start_matches("HEAD -> "), true, false);
+        }
+    });
+    jump
+}
+
 impl Tab {
     pub(super) fn histories(
         &mut self,
@@ -366,7 +440,7 @@ impl Tab {
         top += 24.;
         ui.painter()
             .hline(r.x_range(), top, Stroke::new(1_f32, p.line));
-        if self.pending[3] {
+        if self.pending[3] && self.commits.is_empty() {
             let line = box_at(
                 scope.right() + 5.,
                 top - 2.,
@@ -716,7 +790,7 @@ impl Tab {
                             pos2(x, top),
                             Align2::LEFT_CENTER,
                             role,
-                            FontId::proportional(11.5),
+                            FontId::proportional(13.),
                             p.muted,
                         );
                         let start = label.right() + 8.;
@@ -768,40 +842,9 @@ impl Tab {
                         );
                     }
                     ui.add_space(5.);
-                    ui.horizontal_wrapped(|ui| {
-                        if !d.parents.is_empty() {
-                            ui.label(
-                                RichText::new(if d.parents.len() == 1 {
-                                    "Parent"
-                                } else {
-                                    "Parents"
-                                })
-                                .color(p.muted)
-                                .size(12.),
-                            );
-                            for s in &d.parents {
-                                if ui
-                                    .link(RichText::new(&s[..s.len().min(10)]).monospace())
-                                    .on_hover_text(s)
-                                    .clicked()
-                                {
-                                    jump = Some(s.clone())
-                                }
-                            }
-                        }
-                        for label in refs.split(", ").filter(|s| !s.is_empty()).take(5) {
-                            let label = label.trim_start_matches("HEAD -> ");
-                            ui.add(
-                                Label::new(
-                                    RichText::new(format!(" {label} "))
-                                        .size(12.)
-                                        .background_color(p.select)
-                                        .color(p.text),
-                                )
-                                .truncate(),
-                            );
-                        }
-                    });
+                    if let Some(parent) = metadata_row(ui, &d.parents, refs, p) {
+                        jump = Some(parent);
+                    }
                     if !wide {
                         ui.add_space(6.);
                         if ui
@@ -1042,5 +1085,54 @@ mod checkout_tests {
             commit_checkout_target(&commit("0123456789abcdef", "feature/ui, release"), &local),
             Some(("feature/ui".into(), false, true))
         );
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn metadata_shares_a_baseline_and_wraps_whole_badges() {
+        let ctx = Context::default();
+        crate::style::fonts(&ctx);
+        for width in [185., 530.] {
+            let frame = ctx.run(
+                RawInput {
+                    screen_rect: Some(box_at(0., 0., width, 250.)),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        metadata_row(
+                            ui,
+                            &["33759cd03e123456".to_string()],
+                            "HEAD -> main, origin/main, origin/HEAD",
+                            Palette::new(false),
+                        );
+                    });
+                },
+            );
+            let mut labels = vec![];
+            for entry in frame.shapes {
+                if let Shape::Text(t) = entry.shape {
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
+                    assert!(rect.left() >= -1. && rect.right() <= width + 1., "{rect:?}");
+                    labels.push(rect);
+                }
+            }
+            assert_eq!(labels.len(), 5);
+            for pair in labels.windows(2) {
+                let dy = pair[1].center().y - pair[0].center().y;
+                assert!(dy.abs() <= 1. || dy >= 22.);
+                if dy.abs() <= 1. {
+                    assert!(pair[1].left() >= pair[0].right() + 3.)
+                }
+            }
+            assert_eq!(
+                labels[4].center().y > labels[0].center().y + 1.,
+                width < 200.
+            );
+        }
     }
 }

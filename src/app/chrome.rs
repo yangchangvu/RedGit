@@ -179,12 +179,31 @@ impl App {
         let y = r.top();
         let x = r.left();
         let end = r.right();
-        let menu_rect = box_at(x + 7., y + 1., 365., 26.);
+        let menu_rect = box_at(x + 7., y, 365., 26.);
         let mut bar = ui.new_child(
             UiBuilder::new()
                 .max_rect(menu_rect)
                 .layout(Layout::left_to_right(Align::Center)),
         );
+        // Resolve the active root before drawing any popup. This also handles
+        // moving left, when the new menu precedes the old one in paint order.
+        let key = ui.id().with("root-menu-layout");
+        if ui.is_enabled()
+            && egui::Popup::is_any_open(ui.ctx())
+            && let Some(last) = ui.data(|d| d.get_temp::<[(Rect, Id); 5]>(key))
+            && last
+                .iter()
+                .any(|(_, id)| egui::Popup::is_id_open(ui.ctx(), *id))
+            && let Some((_, id)) = last
+                .iter()
+                .find(|(rect, _)| ui.rect_contains_pointer(*rect))
+            && !egui::Popup::is_id_open(ui.ctx(), *id)
+            && !ui.input(|i| i.pointer.any_click() || i.key_pressed(Key::Escape))
+        {
+            egui::Popup::open_id(ui.ctx(), *id);
+            ui.ctx().request_repaint();
+        }
+        let mut roots = [(Rect::NOTHING, Id::NULL); 5];
         MenuBar::new().ui(&mut bar, |ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             let v = ui.visuals_mut();
@@ -200,9 +219,13 @@ impl App {
                 widget.corner_radius = 6.into();
                 widget.expansion = 0.;
             }
-            ui.spacing_mut().button_padding = vec2(10., 3.);
+            ui.spacing_mut().button_padding = vec2(10., 2.);
             ui.spacing_mut().interact_size.y = 25.;
-            ui.menu_button("File", |ui| {
+            let mut root_menu = |index: usize, title: &str, body: &mut dyn FnMut(&mut Ui)| {
+                let response = ui.menu_button(title, body).response;
+                roots[index] = (response.rect, egui::Popup::default_response_id(&response));
+            };
+            root_menu(0, "File", &mut |ui| {
                 menu_cmd(
                     ui,
                     "New tab                           Ctrl+T",
@@ -234,7 +257,7 @@ impl App {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close)
                 }
             });
-            ui.menu_button("View", |ui| {
+            root_menu(1, "View", &mut |ui| {
                 menu_cmd(
                     ui,
                     "Local Changes        Ctrl+1",
@@ -256,7 +279,7 @@ impl App {
                 menu_cmd(ui, "Hidden files", cmds, Cmd::ShowHidden);
                 menu_cmd(ui, "Refresh                     F5", cmds, Cmd::Refresh);
             });
-            ui.menu_button("Repository", |ui| {
+            root_menu(2, "Repository", &mut |ui| {
                 ui.add_enabled_ui(t.ready, |ui| {
                     action_menu(
                         ui,
@@ -280,7 +303,7 @@ impl App {
                     ui.menu_button("Tools", |ui| tools_menu(ui, cmds));
                 });
             });
-            ui.menu_button("Window", |ui| {
+            root_menu(3, "Window", &mut |ui| {
                 menu_cmd(ui, "Workspaces", cmds, Cmd::Workspace);
                 menu_cmd(ui, "Reopen closed tab", cmds, Cmd::Restore);
                 ui.separator();
@@ -288,7 +311,7 @@ impl App {
                     menu_cmd(ui, &t.name, cmds, Cmd::Activate(i))
                 }
             });
-            ui.menu_button("Help", |ui| {
+            root_menu(4, "Help", &mut |ui| {
                 menu_cmd(ui, "Keyboard shortcuts       F1", cmds, Cmd::Help);
                 menu_cmd(ui, "Check for Updates…", cmds, Cmd::Update);
                 if ui.button("RedGit on GitHub").clicked() {
@@ -300,6 +323,7 @@ impl App {
                 ui.weak(format!("RedGit {}", env!("CARGO_PKG_VERSION")));
             });
         });
+        ui.data_mut(|d| d.insert_temp(key, roots));
         let drag = box_at(x + 372., y + 1., r.width() - 740., 31.);
         let title = ui.interact(drag, ui.id().with("title"), Sense::click_and_drag());
         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
@@ -335,7 +359,7 @@ impl App {
         ui.painter().rect_filled(pill, 4, p.hover);
         ui.painter()
             .galley(pill.center() - ver_galley.size() * 0.5, ver_galley, p.muted);
-        let space = box_at(end - 364., y + 4., 100., 25.);
+        let space = box_at(end - 364., y + 4., 100., 24.);
         if title_action(
             ui,
             space,
@@ -348,7 +372,7 @@ impl App {
         {
             cmds.push(Cmd::Workspace);
         }
-        let ap = box_at(end - 261., y + 4., 114., 25.);
+        let ap = box_at(end - 261., y + 4., 114., 24.);
         if title_action(ui, ap, "preferences", "Preferences", "\u{e713}", p).clicked() {
             cmds.push(Cmd::Preferences);
         }
@@ -440,10 +464,8 @@ impl App {
             } else {
                 p.muted
             };
-            let lift = ui.ctx().animate_bool(
-                resp.id.with("lift"),
-                resp.hovered() && enabled && cfg.motion,
-            );
+            // Hover changes color, never the icon's alignment with its neighbors.
+            let lift = 0.;
             icon(
                 ui,
                 pos2(btn.center().x, btn.top() + 14. - lift),

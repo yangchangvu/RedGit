@@ -78,7 +78,14 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.13 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.14 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Mở một menu rồi rê ngang để chuyển giữa File, View, Repository, Window và Help.
+          - Căn lại hàng Parent, mã commit và các nhãn nhánh, hỗ trợ xuống dòng trong khung hẹp.
+          - Pull giữ nguyên vùng đang xem, tránh xóa chi tiết và nạp lại lịch sử khi không có thay đổi. Làm dịu chuyển động hộp thoại và thanh tiến trình.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.13 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Mặc định chỉ xem lịch sử của HEAD và upstream, tránh trộn các nhánh và tag lưu trữ vào lịch sử hiện tại. Chọn All refs để xem lại.
           - Bỏ đường viền trên thanh tiến trình và kết quả, đưa nút thêm tab đến cạnh tab cuối.

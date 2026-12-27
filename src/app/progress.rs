@@ -92,7 +92,7 @@ fn ease(t: f32) -> f32 {
     x * x * (3. - 2. * x)
 }
 fn unfold(age: f32, completed: Option<f32>, motion: bool) -> (f32, f32) {
-    let retract = completed.map_or(0., |elapsed| ease((elapsed - 1.50) / 0.35));
+    let retract = completed.map_or(0., |elapsed| ease((elapsed - 1.50) / 0.42));
     if !motion {
         return if completed.is_some_and(|s| s >= 1.5) {
             (0., 0.)
@@ -100,8 +100,8 @@ fn unfold(age: f32, completed: Option<f32>, motion: bool) -> (f32, f32) {
             (1., 1.)
         };
     }
-    let spread = ease((age - 0.215) / 0.385);
-    let reveal = ease((age - 0.235) / 0.28);
+    let spread = ease((age - 0.26) / 0.46);
+    let reveal = ease((age - 0.27) / 0.35);
     (spread * (1. - retract), reveal * (1. - retract))
 }
 
@@ -119,27 +119,40 @@ impl Activity {
         )
     }
     pub(super) fn dock(&self, ctx: &Context, idle: Rect, full: Rect, motion: bool) -> (Rect, f32) {
+        if self.started.is_none() {
+            return (idle, 0.);
+        }
         if !self.network() {
             return (full, if self.finished.is_some() { 0. } else { 1. });
         }
         let age = self.started.map_or(0., |t| t.elapsed().as_secs_f32());
         let done = self.finished.map(|(t, _)| t.elapsed().as_secs_f32());
         let (spread, alpha) = unfold(age, done, motion);
-        if motion && (age < 0.61 || done.is_some_and(|v| (1.49..1.86).contains(&v))) {
+        if motion && (age < 0.73 || done.is_some_and(|v| v < 0.23 || (1.49..1.94).contains(&v))) {
             ctx.request_repaint_after(Duration::from_millis(16))
         } else if let Some(t) = done
             && t < 1.5
         {
             ctx.request_repaint_after(Duration::from_secs_f32(1.5 - t))
         }
-        let width = idle.width() + (full.width() - idle.width()) * spread;
+        // Short operations don't need to expand to the full transfer width.
+        let travel = if motion && let Some(after) = done {
+            let start = ease((self.duration().as_secs_f32() - 0.26) / 0.46);
+            let target = start.max(0.24);
+            // Continue smoothly from the current width rather than jumping
+            // to full size just as a quick operation completes.
+            (start + (target - start) * ease(after / 0.34)) * (1. - ease((after - 1.5) / 0.42))
+        } else {
+            spread
+        };
+        let width = idle.width() + (full.width() - idle.width()) * travel;
         (
             Rect::from_center_size(full.center(), vec2(width, full.height())),
             alpha,
         )
     }
     pub(super) fn result_pill(&mut self, ui: &mut Ui, rect: Rect, p: Palette, tab_id: usize) {
-        if let Some((_, ok)) = self.finished {
+        if let Some((ended, ok)) = self.finished {
             let (color, state) = if ok {
                 (p.green, "completed")
             } else {
@@ -158,8 +171,27 @@ impl Activity {
             } else {
                 format!("{} {state}  ·  {}", self.title, elapsed(self.duration()))
             };
-            let heading = ui.painter().layout_no_wrap(line, bold(12.5), color);
-            let pos = rect.center() - heading.size() * 0.5;
+            let fade = if ui.style().animation_time > 0. && self.duration().as_millis() > 400 {
+                ease(ended.elapsed().as_secs_f32() / 0.20)
+            } else {
+                1.
+            };
+            if fade < 1. {
+                let prior = format!("{}  ·  {}", self.title, compact_phase(&self.phase));
+                ui.painter()
+                    .with_clip_rect(ui.clip_rect().intersect(rect))
+                    .text(
+                        rect.center() - vec2(0., fade * 3.),
+                        Align2::CENTER_CENTER,
+                        prior,
+                        bold(12.5),
+                        p.muted.gamma_multiply(1. - fade),
+                    );
+            }
+            let heading = ui
+                .painter()
+                .layout_no_wrap(line, bold(12.5), color.gamma_multiply(fade));
+            let pos = rect.center() - heading.size() * 0.5 + vec2(0., (1. - fade) * 3.);
             ui.painter()
                 .with_clip_rect(ui.clip_rect().intersect(rect.shrink(3.)))
                 .galley(pos, heading, color);
@@ -421,7 +453,7 @@ impl Activity {
             let value = pct as f32 / 100.;
             let amount = if motion {
                 ui.ctx()
-                    .animate_value_with_time(id.with((self.started, &self.phase)), value, 0.08)
+                    .animate_value_with_time(id.with((self.started, &self.phase)), value, 0.16)
             } else {
                 value
             };

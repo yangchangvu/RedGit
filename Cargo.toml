@@ -1,6 +1,6 @@
 [package]
 name = "redgit"
-version = "0.2.13"
+version = "0.2.14"
 edition = "2024"
 license = "MIT"
 default-run = "RedGit"

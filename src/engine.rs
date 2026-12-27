@@ -40,6 +40,7 @@ pub struct Refs {
     pub branch: String,
     pub upstream: String,
     pub upstream_ref: String,
+    pub snapshot: u64,
     pub default_branch: String,
     pub ahead: usize,
     pub behind: usize,
@@ -416,12 +417,17 @@ fn list_refs(repo: &Path) -> Result<Refs> {
         &[
             "for-each-ref",
             "--sort=refname",
-            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(upstream)%00%(symref)",
+            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(upstream)%00%(objectname)%00%(symref)",
             "refs/heads",
             "refs/remotes",
             "refs/tags",
         ],
     )?;
+    // Compare ref names AND tips before asking for another expensive git log.
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut hasher);
+    refs.snapshot = hasher.finish();
     for line in data.lines() {
         let mut fields = line.split('\0');
         let name = fields.next().unwrap_or_default();

@@ -480,6 +480,43 @@ fn idle_open_first_page_fetch_and_detached_recovery() {
     assert_eq!(git(&["-C", "local", "rev-parse", "HEAD"]), first);
     assert_eq!(app.tabs[0].log.len(), 1);
     assert!(app.check.is_none());
+    // A real fast-forward and a subsequent no-op must not clear the
+    // previously selected commit, scroll position, search, or details.
+    let detail = app.tabs[0].detail.clone().unwrap();
+    app.tabs[0].search = true;
+    app.tabs[0].history_filter = "First".into();
+    app.tabs[0].history(&app.pool);
+    until(&mut app, &ctx, |t| !t.pending[3]);
+    for changed in [true, false] {
+        let seq = app.tabs[0].seq[3];
+        app.cmds.push(Cmd::Action(Action::Pull, String::new()));
+        app.dispatch(&ctx);
+        for _ in 0..26 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let key = |pressed| Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut app, &ctx, vec![key(true), key(false)]);
+        assert!(app.tabs[0].busy());
+        until(&mut app, &ctx, |t| {
+            assert_eq!(t.sha, first);
+            assert!(t.search && t.history_filter == "First");
+            assert!(t.detail.as_ref().is_some_and(|v| Arc::ptr_eq(v, &detail)));
+            !t.busy() && t.network_settle.is_none() && !t.pending.iter().any(|x| *x)
+        });
+        assert_eq!(app.tabs[0].errors, "");
+        assert_eq!(app.tabs[0].seq[3] - seq, u64::from(changed));
+    }
+    assert_eq!(
+        git(&["-C", "local", "rev-parse", "HEAD"]),
+        git(&["-C", "origin", "rev-parse", "HEAD"])
+    );
+    app.tabs[0].clear_filters(&app.pool);
     git(&["-C", "local", "switch", "--detach", "HEAD"]);
     app.tabs[0].refresh(&app.pool);
     until(&mut app, &ctx, |t| {
@@ -526,4 +563,67 @@ fn title_shortcut_opens_preferences_without_a_second_menu() {
     click(&mut app, &ctx, 1072., 16.);
     assert!(app.popup == Some(Popup::Preferences));
     assert!(!egui::Popup::is_any_open(&ctx));
+}
+
+#[test]
+fn menu_bar_hover_changes_roots_only_while_open() {
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![], None);
+    let tick = |app: &mut App, events: Vec<Event>| {
+        let mut roots = None;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(box_at(0., 0., 1280., 720.)),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    app.content(ui, ui.max_rect());
+                    roots = ui
+                        .data(|d| d.get_temp::<[(Rect, Id); 5]>(ui.id().with("root-menu-layout")));
+                });
+            },
+        );
+        roots.unwrap()
+    };
+    let roots = tick(&mut app, vec![]);
+    let hover = |i: usize| Event::PointerMoved(roots[i].0.center());
+    let button = |i: usize, pressed| Event::PointerButton {
+        pos: roots[i].0.center(),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let active = || {
+        roots
+            .iter()
+            .position(|(_, id)| egui::Popup::is_id_open(&ctx, *id))
+    };
+    tick(&mut app, vec![hover(3)]);
+    assert_eq!(active(), None);
+    tick(&mut app, vec![button(3, true)]);
+    tick(&mut app, vec![button(3, false)]);
+    assert_eq!(active(), Some(3));
+    for i in [2, 1, 0, 4, 3] {
+        tick(&mut app, vec![hover(i)]);
+        assert_eq!(active(), Some(i));
+    }
+    tick(
+        &mut app,
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    tick(&mut app, vec![hover(0)]);
+    assert_eq!(active(), None);
+    let unrelated = Id::new("other-dropdown");
+    egui::Popup::open_id(&ctx, unrelated);
+    tick(&mut app, vec![hover(1)]);
+    assert_eq!(active(), None);
 }
