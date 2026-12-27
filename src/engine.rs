@@ -39,6 +39,7 @@ pub struct Commit {
 pub struct Refs {
     pub branch: String,
     pub upstream: String,
+    pub upstream_ref: String,
     pub default_branch: String,
     pub ahead: usize,
     pub behind: usize,
@@ -234,12 +235,23 @@ fn parse_status(data: &str) -> Result<Vec<Change>> {
 }
 
 pub fn history(repo: &Path, limit: usize, filter: &str, branch: &str) -> Result<Vec<Commit>> {
-    log(repo, limit, filter, branch, None)
+    log(repo, limit, filter, branch, None, None)
+}
+
+/// Traverse only HEAD and its own tracking ref. Never walk stale release tags
+/// or unrelated remote branches by default, including after a force push.
+pub fn current_history(
+    repo: &Path,
+    limit: usize,
+    filter: &str,
+    upstream: &str,
+) -> Result<Vec<Commit>> {
+    log(repo, limit, filter, "", None, Some(upstream))
 }
 
 pub fn file_history(repo: &Path, path: &str, limit: usize) -> Result<Vec<Commit>> {
     path_arg(path)?;
-    log(repo, limit, "", "HEAD", Some(path))
+    log(repo, limit, "", "HEAD", Some(path), None)
 }
 
 fn log(
@@ -248,6 +260,7 @@ fn log(
     filter: &str,
     branch: &str,
     path: Option<&str>,
+    upstream: Option<&str>,
 ) -> Result<Vec<Commit>> {
     let needle = filter.trim().to_lowercase();
     let max = format!("--max-count={limit}");
@@ -270,7 +283,14 @@ fn log(
     if path.is_some() {
         args.push("--follow");
     }
-    if branch.is_empty() {
+    if let Some(reference) = upstream {
+        // An unborn HEAD or a removed upstream is a valid empty tip.
+        args.extend(["--ignore-missing", "HEAD"]);
+        if !reference.is_empty() {
+            revision(reference)?;
+            args.push(reference);
+        }
+    } else if branch.is_empty() {
         args.extend(["--exclude=refs/stash", "--exclude=refs/redgit/*", "--all"]);
     } else {
         revision(branch)?;
@@ -396,7 +416,7 @@ fn list_refs(repo: &Path) -> Result<Refs> {
         &[
             "for-each-ref",
             "--sort=refname",
-            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(symref)",
+            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(upstream)%00%(symref)",
             "refs/heads",
             "refs/remotes",
             "refs/tags",
@@ -415,7 +435,9 @@ fn list_refs(repo: &Path) -> Result<Refs> {
             if checked_out {
                 refs.branch = local.into();
                 refs.upstream = upstream.into();
-                for entry in fields.next().unwrap_or_default().split(", ") {
+                let divergence = fields.next().unwrap_or_default();
+                refs.upstream_ref = fields.next().unwrap_or_default().into();
+                for entry in divergence.split(", ") {
                     if let Some(n) = entry.strip_prefix("ahead ") {
                         refs.ahead = n.parse().unwrap_or(0);
                     } else if let Some(n) = entry.strip_prefix("behind ") {

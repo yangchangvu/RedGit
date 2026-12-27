@@ -283,7 +283,7 @@ impl Tab {
                 continue;
             }
             let h = box_at(left, top, right - left, 24.);
-            if title != "Graph & subject" || h.width() > 200. {
+            if title != "Graph & subject" || h.width() > 374. {
                 ui.painter()
                     .text(h.center(), Align2::CENTER_CENTER, title, bold(12.), p.muted);
             }
@@ -303,26 +303,76 @@ impl Tab {
             self.search = true;
             self.focus_search = true
         }
-        if glyph_button(
-            ui,
-            box_at(r.left() + 28., top, 24., 23.),
-            "filter",
-            "\u{e71c}",
-            "Toggle current branch",
-            p,
-        ) {
-            self.branch_filter = if self.branch_filter.is_empty() {
-                "HEAD".into()
+        let specific = !self.branch_filter.is_empty() || !self.path_filter.is_empty();
+        let label = if specific {
+            if self.branch_filter == "HEAD" {
+                "HEAD only"
             } else {
-                String::new()
-            };
+                "Filtered"
+            }
+        } else if self.all_refs {
+            "All refs"
+        } else if self.refs.upstream.is_empty() {
+            "Current"
+        } else {
+            "Current + upstream"
+        };
+        let scope = box_at(
+            r.left() + 31.,
+            top + 1.,
+            (author - r.left() - 36.).clamp(74., 150.),
+            22.,
+        );
+        let toggle = hit(ui, scope, "history_scope", p, false);
+        let mut action = None;
+        egui::Popup::menu(&toggle).show(|ui| {
+            ui.set_min_width(195.);
+            for (i, caption, on) in [
+                (0, "Current + upstream", !specific && !self.all_refs),
+                (1, "HEAD only", self.branch_filter == "HEAD"),
+                (2, "All refs", !specific && self.all_refs),
+            ] {
+                if ui.selectable_label(on, caption).clicked() {
+                    action = Some(i);
+                    ui.close();
+                }
+            }
+        });
+        let ink = if self.all_refs || specific {
+            p.blue
+        } else {
+            p.muted
+        };
+        clipped(
+            ui,
+            scope.shrink2(vec2(6., 0.)).with_max_x(scope.right() - 18.),
+            label,
+            ink,
+            false,
+        );
+        icon(
+            ui,
+            scope.right_center() - vec2(10., 0.),
+            "\u{e70d}",
+            10.,
+            ink,
+        );
+        if let Some(i) = action {
+            self.all_refs = i == 2;
+            self.branch_filter = if i == 1 { "HEAD".into() } else { String::new() };
+            self.path_filter.clear();
             self.history(pool);
         }
         top += 24.;
         ui.painter()
             .hline(r.x_range(), top, Stroke::new(1_f32, p.line));
         if self.pending[3] {
-            let line = box_at(r.left() + 57., top - 2., (r.width() - 63.).max(0.), 2.);
+            let line = box_at(
+                scope.right() + 5.,
+                top - 2.,
+                (r.right() - scope.right() - 10.).max(0.),
+                2.,
+            );
             ui.painter().rect_filled(line, 1, p.select);
             if ui.style().animation_time > 0. {
                 let x = ui.input(|i| i.time) as f32;
@@ -594,6 +644,7 @@ impl Tab {
         }
     }
     pub(super) fn clear_filters(&mut self, pool: &Pool) {
+        self.all_refs = false;
         self.search = false;
         self.branch_filter.clear();
         self.history_filter.clear();

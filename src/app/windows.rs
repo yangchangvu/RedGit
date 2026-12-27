@@ -400,7 +400,7 @@ impl App {
         );
         if self.tabs[self.active].ready {
             add("Local Changes", "Ctrl+1", Cmd::Page(Page::Local));
-            add("All Commits", "Ctrl+2", Cmd::Page(Page::History));
+            add("History", "Ctrl+2", Cmd::Page(Page::History));
             add("Stashes", "Ctrl+3", Cmd::Page(Page::Stash));
             add("Refresh", "F5", Cmd::Refresh);
             add("Show in folder", "Repository", Cmd::Folder);
@@ -695,7 +695,7 @@ fn shortcuts_window(ui: &mut Ui, p: Palette) -> bool {
         ("Refresh", "F5"),
         ("History", ""),
         ("Local Changes / focus commit message", "Ctrl+1"),
-        ("All Commits", "Ctrl+2"),
+        ("History", "Ctrl+2"),
         ("Go to HEAD", "Ctrl+0"),
         ("Stashes", "Ctrl+3"),
         ("Find", "Ctrl+F"),

@@ -4,6 +4,14 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Lịch sử và tùy chọn (v0.2.13)
+
+**History** mặc định hiển thị các commit có thể đến được từ HEAD và nhánh upstream đang theo dõi. Nhánh cục bộ cũ, tag cũ hoặc nhánh remote đã ngừng theo dõi có thể còn trên máy sau khi máy chủ viết lại lịch sử. Chúng không tự động thêm các dòng lịch sử riêng vào chế độ này. Khi detached, ứng dụng hiển thị thêm lịch sử nhánh local gợi ý quay lại nếu có.
+
+- Bấm bộ chọn cạnh kính lúp để chuyển giữa **Current + upstream**, **HEAD only** và **All refs**. Chọn một nhánh hoặc tag ở thanh bên để chỉ xem lịch sử của nó. Số cạnh History là số commit đã nạp theo bộ lọc và giới hạn hiện tại.
+- **All refs** gồm nhánh local, nhánh theo dõi remote và tag trên máy. Các ref khôi phục nội bộ và stash vẫn được tách riêng. Đổi chế độ xem không xóa dữ liệu và không checkout.
+- **Preferences** trên thanh tiêu đề mở thẳng trang tùy chọn. Nút **+** nằm sau tab cuối, luôn trong tầm nhìn khi có nhiều tab.
+
 ## Hiển thị và chuyển động (v0.2.12)
 
 Các hộp thoại dùng chung kiểu hiển thị và hiệu ứng. Khi xác nhận Pull, Push hoặc Fetch, lệnh chạy ngay. Hộp thoại thu về giữa thanh công cụ, vùng thông tin mở rộng để hiển thị tiến trình và co lại sau khi xong. Dùng **Appearance → Reduce motion** để bỏ chuyển động. Windows 11 tự quyết định bo góc cửa sổ ở chế độ bình thường. Khi phóng to hoặc ghép cạnh, góc có thể vuông.
@@ -15,7 +23,7 @@ Khi làm mới cùng một file, RedGit giữ diff hiện tại cho đến khi c
 - **Detached HEAD** xuất hiện khi bạn đang xem một commit cũ thay vì đứng trên nhánh local. Chọn **Switch to main…** (hoặc nhánh bạn cần) và xác nhận Checkout. Khi detached, bấm Pull cũng mở hộp thoại Checkout trước.
 - **Preferences → Check upstream** mặc định kiểm tra nhánh đang theo dõi sau khi mở tab, sau đó mỗi 5 phút. Chọn Off hoặc 2–60 phút. Chỉ chạy trên tab đang xem, từng lần một. RedGit không tự merge, reset, cập nhật tag hay sửa file. Di chuột lên Fetch để xem lần kiểm tra gần nhất. Nếu không thể xác thực ngầm, dùng Fetch để đăng nhập. Dùng Fetch thủ công để lấy các nhánh khác.
 - **Pull → FF only** chỉ tiến nhánh khi không phân kỳ. **Merge** giữ lịch sử hai phía, **Rebase** phát lại commit local. Sau khi remote viết lại lịch sử, nếu muốn thay hẳn lịch sử local bằng nhánh đã chọn, dùng **Match remote**. Kiểm tra đúng đích rồi đánh dấu xác nhận và nhấn nút đỏ. Enter không tự xác nhận.
-- Match remote yêu cầu worktree sạch. Hãy commit hoặc stash cả file chưa được theo dõi trước. RedGit fetch riêng nhánh đích, lưu HEAD cũ dưới `refs/redgit/backups/`, rồi chạy `git reset --keep` tới SHA vừa lấy. Không chạy clean hoặc hard reset. Các nhánh và tag khác vẫn tồn tại nên **All Commits** vẫn có thể hiện lịch sử cũ. Dùng Ctrl+Shift+A để chỉ xem nhánh hiện tại.
+- Match remote yêu cầu worktree sạch. Hãy commit hoặc stash cả file chưa được theo dõi trước. RedGit fetch riêng nhánh đích, lưu HEAD cũ dưới `refs/redgit/backups/`, rồi chạy `git reset --keep` tới SHA vừa lấy. Không chạy clean hoặc hard reset. Các nhánh và tag khác vẫn tồn tại nên **All refs** vẫn có thể hiện lịch sử cũ. Dùng Ctrl+Shift+A để chỉ xem nhánh hiện tại.
 - **Khôi phục** — Xem tên ref trong Tools → Git operations hoặc chạy `git for-each-ref refs/redgit/backups/`. Tạo nhánh từ ref cần giữ bằng `git branch recovered <tên-ref>`. Các ref dự phòng là dữ liệu local và không xuất hiện trong danh sách lịch sử mặc định.
 
 ## Cài đặt & Chạy
@@ -31,7 +39,7 @@ Khi mở lần đầu, chọn **Open repository**, **Clone** hoặc **Initialize
 ## Tính năng nổi bật
 
 - **Hiệu năng & Đồ họa native** — Vẽ giao diện trực tiếp bằng Rust + DirectX 12 (`wgpu`, fallback Vulkan/OpenGL), ưu tiên iGPU (`LowPower`), căn giữa màn hình khi khởi động, hỗ trợ tiếng Việt mượt với phông [Be Vietnam Pro](https://fonts.google.com/specimen/Be+Vietnam+Pro) nhúng sẵn.
-- **Checkout nhanh thông minh** — Nhấn đúp vào commit cũ trong **All Commits**: nếu working tree sạch sẽ thì checkout ngay lập tức; nếu đang có file sửa chưa commit hoặc nhiều nhánh trên cùng commit, hộp thoại Checkout tự mở kèm cảnh báo và tùy chọn tự động *stash & restore* an toàn.
+- **Checkout nhanh thông minh** — Nhấn đúp vào commit cũ trong **History**: nếu working tree sạch sẽ thì checkout ngay lập tức; nếu đang có file sửa chưa commit hoặc nhiều nhánh trên cùng commit, hộp thoại Checkout tự mở kèm cảnh báo và tùy chọn tự động *stash & restore* an toàn.
 - **Clone thông minh** — Chọn thư mục cha, tự gợi ý tên thư mục con theo URL, hiển thị trước đường dẫn đích và cảnh báo nếu thư mục đã có dữ liệu (hỗ trợ **Open existing repository** ngay trong hộp thoại).
 - **Chọn nhánh nhanh trong hộp thoại** — Gõ lọc hoặc dùng phím ↑/↓ và Enter; **Pull** (Rebase / Merge / FF only / Match remote), **Push** (chọn nhánh local, remote, đích, upstream, tag, force-with-lease), **Fetch** (riêng từng nhánh hoặc tất cả remote, tag, prune).
 - **Tiến trình Git theo từng tab** — Hộp thoại thu gọn vào thanh công cụ khi chạy, bấm để xem giai đoạn, tốc độ truyền, thời gian chạy và nút **Stop** dừng lệnh an toàn.
@@ -44,7 +52,7 @@ Khi mở lần đầu, chọn **Open repository**, **Clone** hoặc **Initialize
 | Phím | Thao tác |
 | --- | --- |
 | `Ctrl+O` / `Ctrl+L` | Mở repo |
-| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Local Changes, All Commits, Stashes |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Local Changes, History, Stashes |
 | `Ctrl+0` | Nhảy về `HEAD` |
 | `Ctrl+F` / `Ctrl+Shift+F` | Tìm trong vùng hiện tại / tìm commit |
 | `Ctrl+P` | Quick Launch (tìm tab, repo và lệnh) |

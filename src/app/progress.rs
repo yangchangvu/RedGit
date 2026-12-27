@@ -145,20 +145,19 @@ impl Activity {
             } else {
                 (p.red, "stopped or failed")
             };
-            ui.painter().rect_filled(rect, 13, p.bg);
-            ui.painter().rect_stroke(
-                rect,
-                13,
-                (1., color.gamma_multiply(0.6)),
-                StrokeKind::Inside,
-            );
+            ui.painter()
+                .rect_filled(rect, 13, p.gap.gamma_multiply(0.8));
             let resp = ui
                 .interact(rect, Id::new(("git-result", tab_id)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
             if resp.clicked() {
                 self.expanded = !self.expanded;
             }
-            let line = format!("{} {}  ·  {}", self.title, state, elapsed(self.duration()));
+            let line = if self.duration() < Duration::from_secs(1) {
+                format!("{} {state}", self.title)
+            } else {
+                format!("{} {state}  ·  {}", self.title, elapsed(self.duration()))
+            };
             let heading = ui.painter().layout_no_wrap(line, bold(12.5), color);
             let pos = rect.center() - heading.size() * 0.5;
             ui.painter()
@@ -308,14 +307,8 @@ impl Activity {
             } else if response.hovered() {
                 p.hover
             } else {
-                p.bg
+                p.gap.gamma_multiply(0.8)
             },
-        );
-        paint.rect_stroke(
-            rect,
-            13,
-            Stroke::new(1_f32, if response.has_focus() { p.blue } else { p.line }),
-            StrokeKind::Inside,
         );
         let stop_rect = box_at(rect.right() - 28., rect.center().y - 13., 26., 26.);
         let stop = ui

@@ -40,7 +40,7 @@ pub enum Read {
     Open,
     Status,
     Refs,
-    History(usize, String, String, String),
+    History(usize, String, String, String, Option<String>),
     Detail(String),
     Tree(String),
     File(File),
@@ -116,7 +116,9 @@ impl Task {
                 Data::Status(git::status(r)?, state.into())
             }
             Read::Refs => Data::Refs(Box::new(git::refs(r)?)),
-            Read::History(n, q, b, p) => Data::History(if p.is_empty() {
+            Read::History(n, q, b, p, scope) => Data::History(if let Some(upstream) = scope {
+                git::current_history(r, n, &q, &upstream)?
+            } else if p.is_empty() {
                 git::history(r, n, &q, &b)?
             } else {
                 git::file_history(r, &p, n)?

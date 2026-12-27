@@ -78,7 +78,14 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.12 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.13 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Mặc định chỉ xem lịch sử của HEAD và upstream, tránh trộn các nhánh và tag lưu trữ vào lịch sử hiện tại. Chọn All refs để xem lại.
+          - Bỏ đường viền trên thanh tiến trình và kết quả, đưa nút thêm tab đến cạnh tab cuối.
+          - Thanh tiêu đề mở thẳng Preferences và dùng cùng kiểu hiển thị cho các mục menu.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.12 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Giữ nội dung và vùng chọn khi Git kiểm tra lại cùng một diff. Tránh chớp spinner khi file tải nhanh.
           - Thanh tiến trình mở rộng khi hộp thoại thu về, hiện kết quả ngắn rồi trở về tên repo. Tôn trọng Reduce motion.

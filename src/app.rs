@@ -70,6 +70,7 @@ struct Tab {
     stash: String,
     history_filter: String,
     branch_filter: String,
+    all_refs: bool,
     path_filter: String,
     sidebar_filter: String,
     changes_filter: String,
@@ -148,6 +149,26 @@ impl Tab {
             self.detail = None;
         }
     }
+    fn history_scope(&self) -> Option<String> {
+        if self.all_refs || !self.branch_filter.is_empty() || !self.path_filter.is_empty() {
+            return None;
+        }
+        let target = if self.refs.branch == "HEAD" {
+            let b = self.return_branch();
+            if b.is_empty() {
+                String::new()
+            } else {
+                format!("refs/heads/{b}")
+            }
+        } else if !self.refs.upstream_ref.is_empty() {
+            self.refs.upstream_ref.clone()
+        } else if self.refs.upstream.is_empty() {
+            String::new()
+        } else {
+            format!("refs/remotes/{}", self.refs.upstream)
+        };
+        Some(target)
+    }
     fn history(&mut self, pool: &Pool) {
         self.debounce = None;
         self.first_page = self.limit > 128
@@ -161,6 +182,7 @@ impl Tab {
                 self.history_filter.clone(),
                 self.branch_filter.clone(),
                 self.path_filter.clone(),
+                self.history_scope(),
             ),
         )
     }
@@ -313,7 +335,18 @@ impl Tab {
                 self.refresh(pool)
             }
             Data::Refs(refs) => {
+                let previous = self.history_scope();
+                let first = self.refs.branch.is_empty();
                 self.refs = *refs;
+                if self.history_scope() != previous
+                    && (!first || self.refs.behind > 0 || self.refs.branch == "HEAD")
+                {
+                    if self.pending[3] {
+                        self.history_due = true
+                    } else {
+                        self.history(pool)
+                    }
+                }
                 if self.page == Page::Stash {
                     let s = self
                         .refs
@@ -837,6 +870,7 @@ impl App {
                         )
                     {
                         t.go_head = true;
+                        t.all_refs = false;
                         t.branch_filter.clear();
                         t.path_filter.clear();
                         t.history_filter.clear();

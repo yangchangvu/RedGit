@@ -265,3 +265,41 @@ fn merge_first_parent_and_local_tracking() {
     git(repo, &["switch", "--detach", "HEAD"]);
     assert_eq!(refs(repo).unwrap().branch, "HEAD");
 }
+
+#[test]
+fn current_scope_skips_disconnected_archives_but_keeps_incoming_commits() {
+    let temp = sandbox();
+    let repo = &temp.0;
+    assert!(current_history(repo, 50, "", "").unwrap().is_empty());
+    git(repo, &["commit", "--allow-empty", "-m", "base"]);
+    git(repo, &["commit", "--allow-empty", "-m", "incoming"]);
+    git(repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(repo, &["reset", "--soft", "HEAD~1"]);
+    git(repo, &["switch", "--orphan", "legacy"]);
+    git(repo, &["commit", "--allow-empty", "-m", "old roots"]);
+    git(repo, &["tag", "old-release"]);
+    git(repo, &["switch", "main"]);
+    let rows = current_history(repo, 50, "", "refs/remotes/origin/main").unwrap();
+    assert_eq!(
+        rows.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(),
+        ["incoming", "base"]
+    );
+    assert_eq!(
+        current_history(repo, 50, "", "refs/remotes/origin/missing")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        current_history(repo, 50, "old roots", "refs/remotes/origin/main")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(history(repo, 50, "", "").unwrap().len(), 3);
+    assert_eq!(
+        history(repo, 50, "", "refs/tags/old-release")
+            .unwrap()
+            .len(),
+        1
+    );
+}

@@ -92,6 +92,7 @@ impl App {
                 self.cmds.push(Cmd::Action(Action::Tag, "HEAD".into()));
             } else if ctrl && m.shift && key(Key::A) {
                 t.switch(&self.pool, Page::History);
+                t.all_refs = false;
                 t.branch_filter = if t.branch_filter.is_empty() {
                     "HEAD".into()
                 } else {

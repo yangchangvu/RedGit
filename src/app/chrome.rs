@@ -1,7 +1,14 @@
 use super::history::action_menu;
 use super::*;
 fn menu_cmd(ui: &mut Ui, label: &str, cmds: &mut Vec<Cmd>, c: Cmd) {
-    if ui.button(label).clicked() {
+    let button = if let Some((text, key)) = label.rsplit_once("  ")
+        && (key.starts_with("Ctrl+") || key.starts_with('F') && key[1..].parse::<u8>().is_ok())
+    {
+        Button::new(text.trim_end()).shortcut_text(key)
+    } else {
+        Button::new(label)
+    };
+    if ui.add(button).clicked() {
         ui.close();
         cmds.push(c)
     }
@@ -36,32 +43,36 @@ fn tools_menu(ui: &mut Ui, cmds: &mut Vec<Cmd>) {
         "",
     );
 }
-fn appearance(ui: &mut Ui, cfg: &mut Config, cmds: &mut Vec<Cmd>) {
-    for (label, system, dark) in [
-        ("Light", false, false),
-        ("Dark", false, true),
-        ("Follow system", true, false),
-    ] {
-        if ui
-            .selectable_label(cfg.system == system && (system || cfg.dark == dark), label)
-            .clicked()
-        {
-            cfg.system = system;
-            cfg.dark = dark;
-            ui.close()
-        }
-    }
-    ui.separator();
-    ui.checkbox(&mut cfg.compact, "Compact sidebar");
-    ui.checkbox(&mut cfg.split, "Side-by-side diff");
-    ui.checkbox(&mut cfg.right, "Details on the right");
-    let mut reduce = !cfg.motion;
-    if ui.checkbox(&mut reduce, "Reduce motion").changed() {
-        cfg.motion = !reduce;
-    }
-    ui.separator();
-    menu_cmd(ui, "Preferences…", cmds, Cmd::Preferences);
+fn title_action(
+    ui: &mut Ui,
+    rect: Rect,
+    id: &str,
+    label: &str,
+    glyph: &str,
+    p: Palette,
+) -> Response {
+    let resp = hit(ui, rect, id, p, false);
+    let ink = if resp.hovered() || resp.has_focus() {
+        p.blue
+    } else {
+        p.text
+    };
+    icon(ui, rect.left_center() + vec2(14., 0.), glyph, 13., ink);
+    clipped(
+        ui,
+        box_at(
+            rect.left() + 27.,
+            rect.top(),
+            rect.width() - 31.,
+            rect.height(),
+        ),
+        label,
+        ink,
+        false,
+    );
+    resp
 }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ToolbarBadge {
     Count(usize),
@@ -168,15 +179,28 @@ impl App {
         let y = r.top();
         let x = r.left();
         let end = r.right();
-        let menu_rect = box_at(x + 10., y + 2., 365., 29.);
+        let menu_rect = box_at(x + 7., y + 1., 365., 26.);
         let mut bar = ui.new_child(
             UiBuilder::new()
                 .max_rect(menu_rect)
                 .layout(Layout::left_to_right(Align::Center)),
         );
         MenuBar::new().ui(&mut bar, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.;
-            ui.spacing_mut().button_padding = vec2(8., 4.);
+            ui.spacing_mut().item_spacing.x = 3.;
+            let v = ui.visuals_mut();
+            v.override_text_color = Some(p.text);
+            for widget in [
+                &mut v.widgets.hovered,
+                &mut v.widgets.active,
+                &mut v.widgets.open,
+            ] {
+                widget.weak_bg_fill = p.select;
+                widget.bg_fill = p.select;
+                widget.bg_stroke = Stroke::NONE;
+                widget.corner_radius = 6.into();
+                widget.expansion = 0.;
+            }
+            ui.spacing_mut().button_padding = vec2(10., 3.);
             ui.spacing_mut().interact_size.y = 25.;
             ui.menu_button("File", |ui| {
                 menu_cmd(
@@ -204,7 +228,7 @@ impl App {
                     Cmd::Close(self.active),
                 );
                 if ui
-                    .button("Quit                                  Ctrl+Q")
+                    .add(Button::new("Quit").shortcut_text("Ctrl+Q"))
                     .clicked()
                 {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close)
@@ -219,7 +243,7 @@ impl App {
                 );
                 menu_cmd(
                     ui,
-                    "All Commits            Ctrl+2",
+                    "History            Ctrl+2",
                     cmds,
                     Cmd::Page(Page::History),
                 );
@@ -231,7 +255,6 @@ impl App {
                 );
                 menu_cmd(ui, "Hidden files", cmds, Cmd::ShowHidden);
                 menu_cmd(ui, "Refresh                     F5", cmds, Cmd::Refresh);
-                ui.menu_button("Appearance", |ui| appearance(ui, cfg, cmds));
             });
             ui.menu_button("Repository", |ui| {
                 ui.add_enabled_ui(t.ready, |ui| {
@@ -277,7 +300,7 @@ impl App {
                 ui.weak(format!("RedGit {}", env!("CARGO_PKG_VERSION")));
             });
         });
-        let drag = box_at(x + 372., y + 1., r.width() - 720., 31.);
+        let drag = box_at(x + 372., y + 1., r.width() - 740., 31.);
         let title = ui.interact(drag, ui.id().with("title"), Sense::click_and_drag());
         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         if title.drag_started() {
@@ -312,35 +335,23 @@ impl App {
         ui.painter().rect_filled(pill, 4, p.hover);
         ui.painter()
             .galley(pill.center() - ver_galley.size() * 0.5, ver_galley, p.muted);
-        let space = box_at(end - 343., y + 4., 100., 24.);
-        if hit(ui, space, "workspace", p, false).clicked() {
-            cmds.push(Cmd::Workspace)
-        }
-        icon(
+        let space = box_at(end - 364., y + 4., 100., 25.);
+        if title_action(
             ui,
-            pos2(space.left() + 13., space.center().y),
-            "\u{e8b6}",
-            12.,
-            p.muted,
-        );
-        clipped(
-            ui,
-            box_at(space.left() + 25., y, 73., 32.),
+            space,
+            "workspace",
             &cfg.workspaces[self.workspace].name,
-            p.muted,
-            false,
-        );
-        let ap = box_at(end - 240., y + 4., 98., 24.);
-        let appear = hit(ui, ap, "appearance", p, false);
-        text(
-            ui,
-            ap.center(),
-            Align2::CENTER_CENTER,
-            "Appearance",
-            12.5,
-            p.muted,
-        );
-        egui::Popup::menu(&appear).show(|ui| appearance(ui, cfg, cmds));
+            "\u{e8b6}",
+            p,
+        )
+        .clicked()
+        {
+            cmds.push(Cmd::Workspace);
+        }
+        let ap = box_at(end - 261., y + 4., 114., 25.);
+        if title_action(ui, ap, "preferences", "Preferences", "\u{e713}", p).clicked() {
+            cmds.push(Cmd::Preferences);
+        }
         for (idx, glyph) in [
             "\u{e921}",
             if maximized { "\u{e923}" } else { "\u{e922}" },
@@ -568,6 +579,11 @@ impl App {
             t.activity.completed(ui, dock, p, t.id);
         }
         let tabbar = box_at(x + 10., y + 84., r.width() - 55., 26.);
+        let tab_width = ((tabbar.width() - 3. * self.tabs.len() as f32)
+            / self.tabs.len().max(1) as f32)
+            .clamp(129., 250.);
+        let plus_x = (tabbar.left() + self.tabs.len() as f32 * (tab_width + 3.) + 2.)
+            .min(tabbar.right() + 4.);
         surface(ui, tabbar, Color32::TRANSPARENT, "tabs", |ui| {
             ScrollArea::horizontal()
                 .auto_shrink([false, false])
@@ -575,9 +591,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = vec2(3., 0.);
-                        let w = ((tabbar.width() - 3. * self.tabs.len() as f32)
-                            / self.tabs.len() as f32)
-                            .clamp(129., 250.);
+                        let w = tab_width;
                         for (i, tab) in self.tabs.iter().enumerate() {
                             let (rect, _) = ui.allocate_exact_size(vec2(w, 24.), Sense::hover());
                             let body = box_at(rect.left(), rect.top(), w - 23., 24.);
@@ -646,14 +660,26 @@ impl App {
                     });
                 });
         });
-        if glyph_button(
-            ui,
-            box_at(end - 37., y + 85., 28., 23.),
-            "new_tab",
-            "\u{e710}",
-            "New tab   Ctrl+T",
-            p,
-        ) {
+        let plus = box_at(plus_x, tabbar.top(), 26., 24.);
+        let new_tab = ui
+            .interact(plus, ui.id().with("new_tab"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let hot = new_tab.hovered() || new_tab.has_focus();
+        let bg = if new_tab.is_pointer_button_down_on() {
+            p.select
+        } else if hot {
+            p.bg
+        } else {
+            p.soft
+        };
+        ui.painter().rect_filled(plus, 7, bg);
+        let c = plus.center();
+        let pen = Stroke::new(1.5_f32, if hot { p.blue } else { p.muted });
+        ui.painter()
+            .line_segment([c - vec2(5., 0.), c + vec2(5., 0.)], pen);
+        ui.painter()
+            .line_segment([c - vec2(0., 5.), c + vec2(0., 5.)], pen);
+        if new_tab.on_hover_text("New tab   Ctrl+T").clicked() {
             cmds.push(Cmd::New)
         }
     }
@@ -813,7 +839,7 @@ impl Tab {
         }
         for (i, (label, glyph, page)) in [
             ("Local Changes", "\u{e8f4}", Page::Local),
-            ("All Commits", "\u{e8a5}", Page::History),
+            ("History", "\u{e8a5}", Page::History),
             ("Stashes", "\u{e7b8}", Page::Stash),
         ]
         .into_iter()
@@ -833,7 +859,7 @@ impl Tab {
             let count = match page {
                 Page::Local => self.changes.len().saturating_sub(self.hidden_count),
                 Page::Stash => self.refs.stashes.len(),
-                _ => 0,
+                Page::History => self.commits.len(),
             };
             if count > 0 {
                 let s = count.to_string();
@@ -1041,6 +1067,7 @@ impl Tab {
                 });
         });
         if let Some(name) = branch {
+            self.all_refs = false;
             self.branch_filter = name;
             self.path_filter.clear();
             self.switch(pool, Page::History);

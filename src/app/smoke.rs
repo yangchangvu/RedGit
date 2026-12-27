@@ -206,7 +206,7 @@ fn desktop_mouse_git_and_cache() {
     );
     click(&mut app, &ctx, 500., 164.);
     until(&mut app, &ctx, |t| !t.busy() && t.changes[0].index == 'M');
-    click(&mut app, &ctx, 1254., 96.);
+    click(&mut app, &ctx, 278., 96.);
     assert_eq!(app.tabs.len(), 2);
     let tab = &mut app.tabs[1];
     tab.ready = true;
@@ -515,4 +515,15 @@ fn initial_history_is_bounded_and_expands_without_tab_switch() {
     assert!(tab.pending[3]);
     assert_eq!(tab.commits.len(), 128);
     assert_eq!(tab.seq[3], 2);
+}
+
+#[test]
+fn title_shortcut_opens_preferences_without_a_second_menu() {
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![], None);
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, 1072., 16.);
+    assert!(app.popup == Some(Popup::Preferences));
+    assert!(!egui::Popup::is_any_open(&ctx));
 }

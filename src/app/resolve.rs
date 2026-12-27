@@ -511,7 +511,13 @@ mod tests {
         let path = root.join(name);
         let input = format!("\u{feff}{DIFF3}between\n{SIMPLE}after");
         let git = |args: &[&str]| {
-            let out = Command::new(redgit::read_git_exe())
+            let mut cmd = Command::new(redgit::read_git_exe());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let out = cmd
                 .current_dir(root)
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_CONFIG_GLOBAL", root.join("no-global"))
@@ -521,7 +527,8 @@ mod tests {
                 .unwrap();
             assert!(
                 out.status.success(),
-                "{}",
+                "{args:?} {:?}: {}",
+                out.status,
                 String::from_utf8_lossy(&out.stderr)
             );
             out.stdout
