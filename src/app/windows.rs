@@ -29,7 +29,13 @@ fn overlay_close_button(ui: &mut Ui) -> bool {
     } else {
         Color32::from_rgba_unmultiplied(25, 40, 61, 10)
     };
-    let idle_stroke = ui.visuals().widgets.inactive.bg_stroke.color.gamma_multiply(0.55);
+    let idle_stroke = ui
+        .visuals()
+        .widgets
+        .inactive
+        .bg_stroke
+        .color
+        .gamma_multiply(0.55);
     let fill = if amt > 0. {
         idle_fill.lerp_to_gamma(danger_bg, amt)
     } else {
@@ -46,13 +52,13 @@ fn overlay_close_button(ui: &mut Ui) -> bool {
         rect,
         6,
         fill,
-        Stroke::new(if response.has_focus() { 1.5 } else { 1.0 }, border),
+        Stroke::new(if response.has_focus() { 1.5 } else { 1.0_f32 }, border),
         StrokeKind::Inside,
     );
     let fg = ui.visuals().weak_text_color().lerp_to_gamma(danger_fg, amt);
     let c = rect.center();
     let r = 4.25;
-    let stroke = Stroke::new(1.6, fg);
+    let stroke = Stroke::new(1.6_f32, fg);
     paint.line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
     paint.line_segment([c + vec2(r, -r), c + vec2(-r, r)], stroke);
     let clicked = response.clicked();
@@ -67,7 +73,11 @@ fn overlay(
     content: impl FnOnce(&mut Ui) -> bool,
 ) -> bool {
     let modal = Modal::new(Id::new(("redgit_overlay", title)))
-        .frame(Frame::popup(&ctx.style()).corner_radius(11).inner_margin(17))
+        .frame(
+            Frame::popup(&ctx.style())
+                .corner_radius(11)
+                .inner_margin(17),
+        )
         .backdrop_color(Color32::from_black_alpha(76))
         .show(ctx, |ui| {
             ui.set_width(width.min((ctx.content_rect().width() - 55.).max(240.)));
@@ -104,7 +114,7 @@ fn primary(ui: &mut Ui, title: &str, fill: Color32) -> bool {
         ui.painter().rect_stroke(
             resp.rect.expand(1.5),
             7,
-            Stroke::new(1.5, fill.gamma_multiply(0.75)),
+            Stroke::new(1.5_f32, fill.gamma_multiply(0.75)),
             StrokeKind::Outside,
         );
     }
@@ -275,6 +285,13 @@ impl App {
                 ui.strong("Repositories");
                 ui.checkbox(&mut cfg.restore, "Reopen the last workspace on startup");
                 ui.checkbox(&mut cfg.watch, "Refresh when files change");
+                ui.horizontal(|ui|{
+                    ui.label("Check upstream");
+                    ComboBox::from_id_salt("auto_fetch").selected_text(if cfg.fetch_minutes==0{"Off".to_string()}else{format!("Every {} min",cfg.fetch_minutes)}).show_ui(ui,|ui|{
+                        for n in [0,2,5,10,15,30,60]{ui.selectable_value(&mut cfg.fetch_minutes,n,if n==0{"Off".into()}else{format!("Every {n} min")});}
+                    });
+                });
+                ui.weak("Active tab only. Updates tracking refs without merging or prompting for sign-in.");
                 ui.horizontal(|ui| {
                     ui.label("History limit");
                     ComboBox::from_id_salt("limit")

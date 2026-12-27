@@ -69,20 +69,15 @@ enum ToolbarBadge {
 }
 
 fn format_badge(n: usize) -> String {
-    if n > 99 {
-        "99+".into()
-    } else {
-        n.to_string()
-    }
+    if n > 99 { "99+".into() } else { n.to_string() }
 }
 
 fn toolbar_badge(idx: usize, refs: &Refs) -> Option<(ToolbarBadge, String)> {
     match idx {
         // Fetch: show subtle dot if remotes exist but no remote tracking branches are fetched yet
-        1 if !refs.remotes.is_empty() && refs.remote_branches.is_empty() => Some((
-            ToolbarBadge::Dot,
-            "Fetch  ·  Fetch remote branches".into(),
-        )),
+        1 if !refs.remotes.is_empty() && refs.remote_branches.is_empty() => {
+            Some((ToolbarBadge::Dot, "Fetch  ·  Fetch remote branches".into()))
+        }
         // Pull: show exact behind commit count
         2 if refs.behind > 0 => Some((
             ToolbarBadge::Count(refs.behind),
@@ -151,7 +146,7 @@ fn paint_toolbar_badge(
                 pill,
                 h * 0.5,
                 fill,
-                Stroke::new(1.3, border),
+                Stroke::new(1.3_f32, border),
                 StrokeKind::Outside,
             );
             paint.galley(pill.center() - g.size() * 0.5, g, ink);
@@ -159,7 +154,7 @@ fn paint_toolbar_badge(
         ToolbarBadge::Dot => {
             let fill = if idx == 3 { p.gold } else { p.blue };
             let center = pos2((btn.center().x + 10.5).min(btn.right() - 6.), cy);
-            paint.circle(center, 3.6, fill, Stroke::new(1.3, p.soft));
+            paint.circle(center, 3.6, fill, Stroke::new(1.3_f32, p.soft));
         }
     }
 }
@@ -289,17 +284,13 @@ impl App {
             ui.ctx()
                 .send_viewport_cmd(ViewportCommand::Maximized(!maximized))
         }
-        let title_galley = ui.painter().layout_no_wrap(
-            "RedGit".into(),
-            FontId::proportional(13.),
-            p.text,
-        );
+        let title_galley =
+            ui.painter()
+                .layout_no_wrap("RedGit".into(), FontId::proportional(13.), p.text);
         let ver_text = concat!("v", env!("CARGO_PKG_VERSION"));
-        let ver_galley = ui.painter().layout_no_wrap(
-            ver_text.into(),
-            FontId::proportional(11.),
-            p.muted,
-        );
+        let ver_galley =
+            ui.painter()
+                .layout_no_wrap(ver_text.into(), FontId::proportional(11.), p.muted);
         let pill_w = ver_galley.size().x + 10.;
         let pill_h = 17.;
         let gap = 6.;
@@ -316,11 +307,8 @@ impl App {
             vec2(pill_w, pill_h),
         );
         ui.painter().rect_filled(pill, 4, p.hover);
-        ui.painter().galley(
-            pill.center() - ver_galley.size() * 0.5,
-            ver_galley,
-            p.muted,
-        );
+        ui.painter()
+            .galley(pill.center() - ver_galley.size() * 0.5, ver_galley, p.muted);
         let space = box_at(end - 343., y + 4., 100., 24.);
         if hit(ui, space, "workspace", p, false).clicked() {
             cmds.push(Cmd::Workspace)
@@ -493,7 +481,15 @@ impl App {
                     _ => {}
                 }
             }
-            if idx == 10 {
+            if idx == 1 && enabled {
+                if self.check.as_ref().is_some_and(|check| check.owner == t.id) {
+                    ui.painter()
+                        .circle_filled(btn.center() + vec2(12., -12.), 3.5, p.blue);
+                    resp.on_hover_text("Checking upstream in the background…");
+                } else {
+                    resp.on_hover_text(t.fetch_tip(cfg.fetch_minutes));
+                }
+            } else if idx == 10 {
                 resp.on_hover_text(&t.refs.email);
             } else if let Some((_, tip)) = badge {
                 resp.on_hover_text(tip);
@@ -1043,9 +1039,15 @@ mod toolbar_badge_tests {
             remotes: vec!["origin".into()],
             ..Default::default()
         };
-        assert_eq!(toolbar_badge(1, &refs).map(|(b, _)| b), Some(ToolbarBadge::Dot));
+        assert_eq!(
+            toolbar_badge(1, &refs).map(|(b, _)| b),
+            Some(ToolbarBadge::Dot)
+        );
         assert_eq!(toolbar_badge(2, &refs), None);
-        assert_eq!(toolbar_badge(3, &refs).map(|(b, _)| b), Some(ToolbarBadge::Dot));
+        assert_eq!(
+            toolbar_badge(3, &refs).map(|(b, _)| b),
+            Some(ToolbarBadge::Dot)
+        );
         assert_eq!(toolbar_badge(4, &refs), None);
 
         refs.remote_branches.push("origin/main".into());

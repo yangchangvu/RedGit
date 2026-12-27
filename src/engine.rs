@@ -39,6 +39,7 @@ pub struct Commit {
 pub struct Refs {
     pub branch: String,
     pub upstream: String,
+    pub default_branch: String,
     pub ahead: usize,
     pub behind: usize,
     pub branches: Vec<String>,
@@ -55,6 +56,9 @@ pub struct Refs {
 
 #[derive(Debug, Clone, Default)]
 pub struct Detail {
+    pub committer: String,
+    pub committer_email: String,
+    pub committed: String,
     pub message: String,
     pub author: String,
     pub email: String,
@@ -267,7 +271,7 @@ fn log(
         args.push("--follow");
     }
     if branch.is_empty() {
-        args.extend(["--exclude=refs/stash", "--all"]);
+        args.extend(["--exclude=refs/stash", "--exclude=refs/redgit/*", "--all"]);
     } else {
         revision(branch)?;
         args.push(branch);
@@ -421,10 +425,15 @@ fn list_refs(repo: &Path) -> Result<Refs> {
             }
         } else if let Some(tag) = name.strip_prefix("refs/tags/") {
             refs.tags.push(tag.to_owned());
-        } else if let Some(remote) = name.strip_prefix("refs/remotes/")
-            && fields.next_back() == Some("")
-        {
-            refs.remote_branches.push(remote.to_owned());
+        } else if let Some(remote) = name.strip_prefix("refs/remotes/") {
+            let symbolic = fields.next_back().unwrap_or_default();
+            if symbolic.is_empty() {
+                refs.remote_branches.push(remote.to_owned());
+            } else if remote == "origin/HEAD"
+                && let Some(b) = symbolic.strip_prefix("refs/remotes/origin/")
+            {
+                refs.default_branch = b.into();
+            }
         }
     }
     if refs.branch.is_empty() {
@@ -555,12 +564,12 @@ pub fn detail(repo: &Path, sha: &str) -> Result<Detail> {
             "-z",
             "--encoding=UTF-8",
             DATE,
-            "--format=%aN%x00%aE%x00%ad%x00%P%x00%B",
+            "--format=%aN%x00%aE%x00%ad%x00%cN%x00%cE%x00%cd%x00%P%x00%B",
             sha,
             "--",
         ],
     )?;
-    let mut records = data.splitn(6, |&b| b == 0);
+    let mut records = data.splitn(9, |&b| b == 0);
     let mut take = || {
         records
             .next()
@@ -570,6 +579,9 @@ pub fn detail(repo: &Path, sha: &str) -> Result<Detail> {
     let author = take()?;
     let email = take()?;
     let date = take()?;
+    let committer = take()?;
+    let committer_email = take()?;
+    let committed = take()?;
     let parents: Vec<_> = take()?
         .split_ascii_whitespace()
         .map(str::to_owned)
@@ -594,6 +606,9 @@ pub fn detail(repo: &Path, sha: &str) -> Result<Detail> {
         parse_names(names.trim_start_matches(['\r', '\n']))?
     };
     Ok(Detail {
+        committer,
+        committer_email,
+        committed,
         message,
         author,
         email,

@@ -194,6 +194,9 @@ fn stash_id(dir: &Path, env: &[(String, String)]) -> Result<Option<String>, Stri
 impl Job {
     /// Human-readable destination, never the full command or stdin.
     pub fn context(&self) -> String {
+        if let Some((r, b)) = &self.match_target {
+            return format!("{r}/{b}");
+        }
         let Some(step) = self.steps.first() else {
             return String::new();
         };
@@ -281,6 +284,19 @@ impl Job {
                 );
             }
         }
+        if let Some((remote, target)) = &self.match_target {
+            return sync::match_remote(
+                dir,
+                env,
+                self.expected_branch
+                    .as_deref()
+                    .ok_or("Missing local branch")?,
+                remote,
+                target,
+                cancel,
+                progress,
+            );
+        }
         let old = if self.restore_stash {
             stash_id(dir, env)?
         } else {
@@ -312,7 +328,7 @@ impl Job {
 }
 
 impl Step {
-    fn run(
+    pub(super) fn run(
         &self,
         dir: &Path,
         env: &[(String, String)],

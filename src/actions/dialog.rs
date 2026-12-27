@@ -85,7 +85,13 @@ fn dialog_close_button(ui: &mut Ui) -> bool {
     } else {
         Color32::from_rgba_unmultiplied(25, 40, 61, 10)
     };
-    let idle_stroke = ui.visuals().widgets.inactive.bg_stroke.color.gamma_multiply(0.55);
+    let idle_stroke = ui
+        .visuals()
+        .widgets
+        .inactive
+        .bg_stroke
+        .color
+        .gamma_multiply(0.55);
     let fill = if amt > 0. {
         idle_fill.lerp_to_gamma(danger_bg, amt)
     } else {
@@ -102,13 +108,13 @@ fn dialog_close_button(ui: &mut Ui) -> bool {
         rect,
         6,
         fill,
-        Stroke::new(if response.has_focus() { 1.5 } else { 1.0 }, border),
+        Stroke::new(if response.has_focus() { 1.5 } else { 1.0_f32 }, border),
         egui::StrokeKind::Inside,
     );
     let fg = ui.visuals().weak_text_color().lerp_to_gamma(danger_fg, amt);
     let c = rect.center();
     let r = 4.25;
-    let stroke = Stroke::new(1.6, fg);
+    let stroke = Stroke::new(1.6_f32, fg);
     paint.line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
     paint.line_segment([c + vec2(r, -r), c + vec2(-r, r)], stroke);
     let clicked = response.clicked();
@@ -283,7 +289,10 @@ impl Exit {
 
 fn header_icon(ui: &mut Ui, action: Action) {
     use Action::*;
-    if !matches!(action, Fetch | Pull | Push | Stash | Branch | Clone | Checkout) {
+    if !matches!(
+        action,
+        Fetch | Pull | Push | Stash | Branch | Clone | Checkout
+    ) {
         return;
     }
     let (r, _) = ui.allocate_exact_size(vec2(30., 30.), egui::Sense::hover());
@@ -500,18 +509,28 @@ impl Dialog {
                 ui.separator();
                 ui.add_space(2.);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let enabled = !checking && !missing_remote;
+                    let matching = self.action == Action::Pull && self.choice == 3;
+                    let enabled = !checking && !missing_remote && (!matching || self.flags[1]);
                     let (base, hover_ring) = if self.destructive() {
-                        (Color32::from_rgb(185, 48, 54), Color32::from_rgb(220, 74, 80))
+                        (
+                            Color32::from_rgb(185, 48, 54),
+                            Color32::from_rgb(220, 74, 80),
+                        )
                     } else {
-                        (Color32::from_rgb(21, 102, 192), Color32::from_rgb(35, 124, 224))
+                        (
+                            Color32::from_rgb(21, 102, 192),
+                            Color32::from_rgb(35, 124, 224),
+                        )
                     };
-                    let button =
-                        egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
-                            .fill(base)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(6)
-                            .min_size(vec2(92., 32.));
+                    let button = egui::Button::new(
+                        RichText::new(if matching { "Match remote" } else { label })
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(base)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(6)
+                    .min_size(vec2(92., 32.));
                     let primary_resp = ui
                         .add_enabled(enabled, button)
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -519,7 +538,7 @@ impl Dialog {
                         ui.painter().rect_stroke(
                             primary_resp.rect.expand(1.5),
                             7,
-                            Stroke::new(1.5, hover_ring.gamma_multiply(0.75)),
+                            Stroke::new(1.5_f32, hover_ring.gamma_multiply(0.75)),
                             egui::StrokeKind::Outside,
                         );
                     }
@@ -652,6 +671,7 @@ impl Dialog {
                 | Abort
                 | Skip
         ) || (self.action == Reset && self.choice == 2)
+            || (self.action == Pull && self.choice == 3)
             || (matches!(self.action, Push | Fetch) && self.flags[2])
     }
 

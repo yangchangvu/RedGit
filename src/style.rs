@@ -112,14 +112,14 @@ impl Palette {
         let c = |l, d| rgb(if dark { d } else { l });
         Self {
             bg: c(0xffffff, 0x20242b),
-            soft: c(0xf8f9fb, 0x262b33),
-            gap: c(0xeaeef3, 0x171b22),
+            soft: c(0xf6f8fb, 0x252b34),
+            gap: c(0xe8edf4, 0x161a21),
             text: c(0x19283d, 0xe2e6ee),
             muted: c(0x556579, 0xa8b5c9),
             line: c(0xd5dce6, 0x393f49),
             hover: c(0xe7eff9, 0x313d4d),
             select: c(0xd5e5f8, 0x274668),
-            active: c(0xbcdcff, 0x214f7d),
+            active: c(0xc9e1fc, 0x244c76),
             blue: c(0x096ac9, 0x70b7ff),
             green: c(0x15823f, 0x60d593),
             red: c(0xc83540, 0xff8588),

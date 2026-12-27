@@ -22,7 +22,7 @@ fn name<'a>(s: &'a str, field: &str) -> Result<&'a str, String> {
 // Network dialogs take a single branch, never a revision expression,
 // wildcard, negative fetch refspec, or a push deletion refspec. Keep every
 // component after refs/heads/, including any slashes in the branch name.
-fn network_branch<'a>(input: &'a str, field: &str) -> Result<&'a str, String> {
+pub(super) fn network_branch<'a>(input: &'a str, field: &str) -> Result<&'a str, String> {
     let raw = input.trim();
     let short = raw.strip_prefix("refs/heads/").unwrap_or(raw);
     let branch = name(short, field)?;
@@ -136,6 +136,17 @@ impl Dialog {
             Pull => {
                 network_branch(&self.branch, "checked-out branch")?;
                 let source = network_branch(&self.target, "remote branch")?;
+                if self.choice == 3 {
+                    if !b {
+                        return Err("Confirm the replacement of local history first.".into());
+                    }
+                    return Ok(Job {
+                        title: "Match remote".into(),
+                        expected_branch: Some(self.branch.clone()),
+                        match_target: Some((self.remote()?.to_owned(), source.into())),
+                        ..Default::default()
+                    });
+                }
                 let mut s = cmd(&["pull", "--progress", "--no-edit"]);
                 match self.choice {
                     0 => s.push("--rebase"),
@@ -437,8 +448,8 @@ impl Dialog {
         };
         let mut job = Job::from_step(title, step);
         job.steps.extend(more);
-        job.restore_stash =
-            (self.action == Stash && self.choice == 2) || (self.action == Checkout && self.flags[1]);
+        job.restore_stash = (self.action == Stash && self.choice == 2)
+            || (self.action == Checkout && self.flags[1]);
         if self.action == Pull {
             job.expected_branch =
                 Some(network_branch(&self.branch, "checked-out branch")?.to_owned());

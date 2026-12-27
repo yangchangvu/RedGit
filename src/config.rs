@@ -74,6 +74,7 @@ pub struct Config {
     pub tree: bool,
     pub restore: bool,
     pub watch: bool,
+    pub fetch_minutes: u64,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -102,6 +103,7 @@ impl Default for Config {
             tree: true,
             restore: true,
             watch: true,
+            fetch_minutes: 5,
         }
     }
 }

@@ -247,6 +247,9 @@ impl App {
         if !t.ready && !matches!(action, Action::Clone | Action::Init) {
             return;
         }
+        let detached = t.refs.branch == "HEAD" && action == Action::Pull;
+        let action = if detached { Action::Checkout } else { action };
+        let target = if detached { t.return_branch() } else { target };
         let tag;
         let target = if action == Action::Checkout
             && t.refs.tags.iter().any(|s| s == target)

@@ -23,8 +23,10 @@ fn main() -> eframe::Result {
             height,
         });
     }
-    let mut wgpu_setup = eframe::egui_wgpu::WgpuSetupCreateNew::default();
-    wgpu_setup.power_preference = eframe::wgpu::PowerPreference::LowPower;
+    let mut wgpu_setup = eframe::egui_wgpu::WgpuSetupCreateNew {
+        power_preference: eframe::wgpu::PowerPreference::LowPower,
+        ..Default::default()
+    };
     #[cfg(target_os = "windows")]
     {
         wgpu_setup.instance_descriptor.backends =

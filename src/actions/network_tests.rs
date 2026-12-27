@@ -329,3 +329,103 @@ fn pull_rechecks_local_branch_after_external_switch() {
     assert!(pair.run(&pull).unwrap_err().contains("branch changed"));
     assert_eq!(pair.rev(&pair.work, "HEAD"), before);
 }
+
+#[test]
+fn rewritten_remote_has_explicit_recoverable_match_and_no_implicit_merge() {
+    let pair = Local::new();
+    let work = &pair.work;
+    pair.add(work, "local");
+    let saved = pair.rev(work, "HEAD");
+    pair.git(&pair.origin, &["switch", "--orphan", "rebuilt"]);
+    pair.add(&pair.origin, "new-tree");
+    pair.git(&pair.origin, &["branch", "-M", "main"]);
+    let remote = pair.rev(&pair.origin, "HEAD");
+    let mut pull = dialog(Action::Pull, "main", "main");
+    pull.choice = 3;
+    assert!(pull.build().is_err());
+    pull.flags[1] = true;
+    let result = pair.run(&pull).unwrap();
+    assert_eq!(pair.rev(work, "HEAD"), remote);
+    assert_eq!(pair.rev(work, "origin/main"), remote);
+    assert_eq!(pair.git(work, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert!(work.join("new-tree").exists() && !work.join("local").exists());
+    let backup = result.split_whitespace().last().unwrap();
+    assert!(backup.starts_with("refs/redgit/backups/main/"));
+    assert_eq!(pair.rev(work, backup), saved);
+    assert!(
+        !crate::engine::history(work, 200, "", "")
+            .unwrap()
+            .iter()
+            .any(|c| c.sha == saved)
+    );
+}
+#[test]
+fn match_refuses_uncommitted_changes_and_operation_in_progress() {
+    let pair = Local::new();
+    let work = &pair.work;
+    let saved = pair.rev(work, "HEAD");
+    pair.add(&pair.origin, "remote");
+    let mut pull = dialog(Action::Pull, "main", "main");
+    pull.choice = 3;
+    pull.flags[1] = true;
+    let marker = work.join(".git/MERGE_HEAD");
+    fs::write(&marker, &saved).unwrap();
+    assert!(pair.run(&pull).is_err());
+    fs::remove_file(marker).unwrap();
+    fs::write(work.join("draft"), "new").unwrap();
+    assert!(pair.run(&pull).is_err());
+    pair.git(work, &["add", "draft"]);
+    assert!(pair.run(&pull).is_err());
+    fs::write(work.join("base"), "unsaved").unwrap();
+    assert!(pair.run(&pull).is_err());
+    assert_eq!(pair.rev(work, "HEAD"), saved);
+    assert_eq!(pair.git(work, &["show", ":draft"]), "new");
+    assert_eq!(fs::read_to_string(work.join("base")).unwrap(), "unsaved");
+}
+
+#[test]
+fn background_check_follows_force_push_without_touching_head_index_tags_or_fetch_head() {
+    let pair = Local::new();
+    let work = &pair.work;
+    let saved = pair.rev(work, "HEAD");
+    fs::write(work.join(".git/FETCH_HEAD"), "unchanged").unwrap();
+    fs::write(work.join("base"), "private").unwrap();
+    pair.git(work, &["add", "base"]);
+    pair.git(&pair.origin, &["switch", "--orphan", "new"]);
+    pair.add(&pair.origin, "replacement");
+    pair.git(&pair.origin, &["branch", "-M", "main"]);
+    pair.git(&pair.origin, &["tag", "new-tag"]);
+    let cancel = AtomicBool::new(false);
+    let check = || background_fetch(work, "origin", "main", &pair.env, &cancel);
+    assert!(check().unwrap());
+    assert!(!check().unwrap());
+    assert_eq!(
+        pair.rev(work, "origin/main"),
+        pair.rev(&pair.origin, "HEAD")
+    );
+    assert_eq!(pair.rev(work, "HEAD"), saved);
+    assert_eq!(pair.git(work, &["show", ":base"]), "private");
+    assert_eq!(pair.git(work, &["tag", "-l"]), "");
+    assert_eq!(
+        fs::read_to_string(work.join(".git/FETCH_HEAD")).unwrap(),
+        "unchanged"
+    );
+    let refs = crate::engine::refs(work).unwrap();
+    assert_eq!((refs.ahead, refs.behind), (1, 1));
+}
+
+#[test]
+fn match_refuses_collision_even_when_local_file_is_ignored() {
+    let pair = Local::new();
+    pair.add(&pair.origin, "settings");
+    fs::write(pair.work.join(".git/info/exclude"), "settings\n").unwrap();
+    fs::write(pair.work.join("settings"), "my settings").unwrap();
+    let mut pull = dialog(Action::Pull, "main", "main");
+    pull.choice = 3;
+    pull.flags[1] = true;
+    assert!(pair.run(&pull).unwrap_err().contains("conflicts"));
+    assert_eq!(
+        fs::read_to_string(pair.work.join("settings")).unwrap(),
+        "my settings"
+    );
+}

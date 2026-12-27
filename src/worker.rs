@@ -231,7 +231,11 @@ impl Pool {
                         lock.items.pop_front().unwrap()
                     };
                     let key = (t.tab, t.read.lane(), t.seq);
-                    let value = t.execute();
+                    let value =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.execute()))
+                            .unwrap_or_else(|_| {
+                                Err("Repository read failed. Press F5 to retry.".to_owned())
+                            });
                     if tx.send(Msg::Read(key.0, key.1, key.2, value)).is_err() {
                         return;
                     }
@@ -251,7 +255,7 @@ impl Pool {
             root,
             read,
         };
-        if (4..8).contains(&lane) {
+        if (3..8).contains(&lane) {
             q.items.push_front(t)
         } else {
             q.items.push_back(t)

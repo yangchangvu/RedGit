@@ -78,7 +78,15 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.10 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.11 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          - Tải trước 128 commit và chủ động vẽ lại lịch sử trong khi chờ. Khung Commit mới tách nội dung và danh sách file.
+          - Kiểm tra upstream nền cho tab đang dùng, mặc định 5 phút. Đổi chu kỳ hoặc tắt ở Preferences.
+          - Cảnh báo Detached HEAD và lối tắt trở lại nhánh local.
+          - Pull → Match remote dùng cho nhánh đã viết lại lịch sử. Cần worktree sạch và xác nhận rõ ràng. Xem mốc khôi phục trong Tools → Git operations.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.10 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Thêm badge đếm số và chấm thông báo trực tiếp trên thanh công cụ giống Fork: **Pull** hiện số commit cần kéo (`behind`), **Push** hiện số commit cần đẩy (`ahead`) hoặc chấm vàng khi nhánh mới chưa publish lên remote, **Fetch** hiện chấm xanh khi remote chưa từng fetch, **Stash** hiện số lượng stash đang lưu kèm tooltip chi tiết.
 

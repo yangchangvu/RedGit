@@ -111,14 +111,15 @@ impl Tab {
                 self.graph(ui, a, p, pool, cmds)
             }
         });
-        surface(ui, b, p.soft, "details", |ui| {
+        surface(ui, b, p.bg, "details", |ui| {
+            ui.painter().hline(b.x_range(), b.top() + 31., (1., p.line));
             let mut x = b.left() + 5.;
             for (title, view, w) in [
-                ("Commit", Panel::Commit, 63.),
-                ("Changes", Panel::Changes, 70.),
-                ("File Tree", Panel::Tree, 66.),
+                ("Commit", Panel::Commit, 75.),
+                ("Changes", Panel::Changes, 78.),
+                ("File Tree", Panel::Tree, 73.),
             ] {
-                let rect = box_at(x, b.top() + 1., w, 24.);
+                let rect = box_at(x, b.top() + 2., w, 27.);
                 let resp = hit(ui, rect, title, p, false);
                 let active = self.panel == view;
                 let label = text(
@@ -134,7 +135,7 @@ impl Tab {
                     ui.painter().rect_filled(
                         box_at(
                             rect.center().x - label.width() * amount / 2.,
-                            b.top() + 23.,
+                            b.top() + 29.,
                             label.width() * amount,
                             1.5,
                         ),
@@ -163,13 +164,39 @@ impl Tab {
                 && b.width() > 460.
             {
                 let text = format!("{}  →  {}    ×", &base[..8], &end[..8]);
-                let close = box_at(b.left() + 210., b.top() + 2., 193., 23.);
+                let close = box_at(b.left() + 240., b.top() + 3., 184., 24.);
                 if hit(ui, close, "comparison", p, true).clicked() {
                     self.select(pool, end.to_owned())
                 }
                 clipped(ui, close.shrink2(vec2(9., 0.)), &text, p.blue, false);
             }
-            let area = box_at(b.left(), b.top() + 27., b.width(), b.height() - 27.);
+            if self.revision().len() >= 40 && !self.revision().contains("..") && b.width() > 401. {
+                let full = self.revision();
+                let chip = box_at(b.right() - 151., b.top() + 4., 116., 23.);
+                ui.painter().rect_filled(chip, 5, p.soft);
+                let resp = hit(ui, chip, "copy_hash", p, false);
+                ui.painter().text(
+                    chip.left_center() + vec2(9., 0.),
+                    Align2::LEFT_CENTER,
+                    &full[..10],
+                    FontId::monospace(13.),
+                    p.text,
+                );
+                icon(
+                    ui,
+                    chip.right_center() - vec2(15., 0.),
+                    "\u{e8c8}",
+                    13.,
+                    p.muted,
+                );
+                if resp
+                    .on_hover_text(format!("Copy full SHA\n{full}"))
+                    .clicked()
+                {
+                    ui.ctx().copy_text(full.into())
+                }
+            }
+            let area = box_at(b.left(), b.top() + 32., b.width(), b.height() - 32.);
             if self.revision().is_empty() {
                 text(
                     ui,
@@ -294,6 +321,25 @@ impl Tab {
         top += 24.;
         ui.painter()
             .hline(r.x_range(), top, Stroke::new(1_f32, p.line));
+        if self.pending[3] {
+            let line = box_at(r.left() + 57., top - 2., (r.width() - 63.).max(0.), 2.);
+            ui.painter().rect_filled(line, 1, p.select);
+            if ui.style().animation_time > 0. {
+                let x = ui.input(|i| i.time) as f32;
+                let pos = (1. - (x * 4.).cos()) * 0.4;
+                ui.painter().rect_filled(
+                    box_at(
+                        line.left() + pos * line.width(),
+                        line.top(),
+                        line.width() * 0.2,
+                        2.,
+                    ),
+                    1,
+                    p.blue,
+                );
+                ui.ctx().request_repaint_after(Duration::from_millis(32));
+            }
+        }
         if self.commits.is_empty() {
             text(
                 ui,
@@ -568,88 +614,273 @@ impl Tab {
         };
         let mut jump = None;
         let mut file = None;
-        surface(ui, area, p.soft, "metadata", |ui| {
+        let revision = self.revision().to_owned();
+        let rev = revision.as_str();
+        let wide = area.width() >= 670.;
+        let left = if wide {
+            (area.width() * 0.58).round()
+        } else {
+            area.width()
+        };
+        let meta = box_at(
+            area.left() + 15.,
+            area.top() + 6.,
+            left - 30.,
+            area.height() - 10.,
+        );
+        let refs = self
+            .commits
+            .iter()
+            .find(|c| c.sha == rev)
+            .map(|c| c.refs.as_str())
+            .unwrap_or("");
+        surface(ui, meta, p.bg, "metadata", |ui| {
             ScrollArea::vertical()
-                .id_salt(self.revision())
+                .id_salt(rev)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.add_space(7.);
-                    ui.horizontal(|ui| {
-                        ui.add_space(31.);
-                        let (a, _) = ui.allocate_exact_size(vec2(61., 57.), Sense::hover());
-                        avatar(ui, a.center(), &d.author, &d.email, 22.);
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new("Author").strong());
-                            ui.label(
-                                RichText::new(format!("{} <{}>", d.author, d.email)).color(p.blue),
-                            );
-                            ui.label(&d.date);
-                        });
-                    });
-                    ui.separator();
-                    Grid::new("metadata")
-                        .num_columns(2)
-                        .spacing(vec2(15., 5.))
-                        .show(ui, |ui| {
-                            ui.add_sized(
-                                [98., 20.],
-                                Label::new(RichText::new("SHA").color(p.muted)).halign(Align::Max),
-                            );
-                            ui.horizontal_wrapped(|ui| {
-                                let sha = self.revision();
-                                ui.add(Label::new(sha).selectable(true).wrap());
-                                if ui.small_button("Copy").clicked() {
-                                    ui.ctx().copy_text(sha.into())
-                                }
-                            });
-                            ui.end_row();
-                            ui.add_sized(
-                                [98., 20.],
-                                Label::new(RichText::new("Parents").color(p.muted))
-                                    .halign(Align::Max),
-                            );
-                            ui.horizontal_wrapped(|ui| {
-                                for s in &d.parents {
-                                    if ui.link(&s[..s.len().min(10)]).clicked() {
-                                        jump = Some(s.clone())
-                                    }
-                                }
-                            });
-                            ui.end_row();
-                            ui.add_sized(
-                                [98., 20.],
-                                Label::new(RichText::new("Message").color(p.muted))
-                                    .halign(Align::Max),
-                            );
-                            ui.add(Label::new(&d.message).wrap().selectable(true));
-                            ui.end_row();
-                        });
-                    ui.separator();
-                    for c in d.changes.iter().take(100) {
-                        ui.horizontal(|ui| {
-                            ui.add_space(111.);
-                            ui.colored_label(p.green, c.index.to_string());
-                            let r = ui.link(&c.path);
-                            if r.clicked() {
-                                file = Some(c.clone())
-                            }
-                            r.context_menu(|ui| {
-                                if ui.button("File history").clicked() {
-                                    cmds.push(Cmd::FileHistory(c.path.clone()));
-                                    ui.close()
-                                }
-                            });
-                        });
+                    ui.add_space(5.);
+                    let (title, body) = d.message.split_once('\n').unwrap_or((&d.message, ""));
+                    ui.add(
+                        Label::new(RichText::new(title).font(bold(15.)).color(p.text))
+                            .wrap()
+                            .selectable(true),
+                    );
+                    if !body.trim().is_empty() {
+                        ui.add_space(3.);
+                        ui.add(
+                            Label::new(RichText::new(body.trim()).color(p.muted))
+                                .wrap()
+                                .selectable(true),
+                        );
                     }
-                    if d.changes.len() > 100
-                        && ui
-                            .link(format!("See all {} changes", d.changes.len()))
+                    ui.add_space(7.);
+                    let person = |ui: &mut Ui, role: &str, name: &str, email: &str, date: &str| {
+                        let (row, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 41.), Sense::hover());
+                        avatar(ui, row.left_center() + vec2(17., 0.), name, email, 16.);
+                        let x = row.left() + 43.;
+                        let top = row.top() + 10.;
+                        let label = ui.painter().text(
+                            pos2(x, top),
+                            Align2::LEFT_CENTER,
+                            role,
+                            FontId::proportional(11.5),
+                            p.muted,
+                        );
+                        let start = label.right() + 8.;
+                        clipped(
+                            ui,
+                            box_at(start, row.top(), row.right() - start - 4., 20.),
+                            name,
+                            p.text,
+                            true,
+                        );
+                        let info = if email.is_empty() {
+                            date.to_string()
+                        } else {
+                            format!("{email}   ·   {date}")
+                        };
+                        let second = box_at(x, row.top() + 20., row.right() - x, 19.);
+                        ui.painter()
+                            .with_clip_rect(ui.clip_rect().intersect(second))
+                            .text(
+                                second.left_center(),
+                                Align2::LEFT_CENTER,
+                                &info,
+                                FontId::proportional(12.),
+                                p.muted,
+                            );
+                        if ui
+                            .interact(row, ui.id().with(role), Sense::click())
+                            .on_hover_text(format!("{name}\n{info}\nClick to copy email"))
                             .clicked()
+                            && !email.is_empty()
+                        {
+                            ui.ctx().copy_text(email.into())
+                        }
+                    };
+                    if !d.email.is_empty() {
+                        person(ui, "Author", &d.author, &d.email, &d.date);
+                    }
+                    if !d.committer.is_empty()
+                        && (d.committer != d.author
+                            || d.committer_email != d.email
+                            || d.committed != d.date)
                     {
-                        self.panel = Panel::Changes;
-                        self.load_panel(pool)
+                        person(
+                            ui,
+                            "Committer",
+                            &d.committer,
+                            &d.committer_email,
+                            &d.committed,
+                        );
+                    }
+                    ui.add_space(5.);
+                    ui.horizontal_wrapped(|ui| {
+                        if !d.parents.is_empty() {
+                            ui.label(
+                                RichText::new(if d.parents.len() == 1 {
+                                    "Parent"
+                                } else {
+                                    "Parents"
+                                })
+                                .color(p.muted)
+                                .size(12.),
+                            );
+                            for s in &d.parents {
+                                if ui
+                                    .link(RichText::new(&s[..s.len().min(10)]).monospace())
+                                    .on_hover_text(s)
+                                    .clicked()
+                                {
+                                    jump = Some(s.clone())
+                                }
+                            }
+                        }
+                        for label in refs.split(", ").filter(|s| !s.is_empty()).take(5) {
+                            let label = label.trim_start_matches("HEAD -> ");
+                            ui.add(
+                                Label::new(
+                                    RichText::new(format!(" {label} "))
+                                        .size(12.)
+                                        .background_color(p.select)
+                                        .color(p.text),
+                                )
+                                .truncate(),
+                            );
+                        }
+                    });
+                    if !wide {
+                        ui.add_space(6.);
+                        if ui
+                            .link(format!("View {} changed files  →", d.changes.len()))
+                            .clicked()
+                        {
+                            self.panel = Panel::Changes;
+                        }
                     }
                 });
         });
+        if !wide && self.panel == Panel::Changes {
+            self.load_panel(pool)
+        }
+        if wide {
+            let pane = box_at(
+                area.left() + left,
+                area.top(),
+                area.width() - left,
+                area.height(),
+            );
+            surface(ui, pane, p.soft, "summary_files", |ui| {
+                ui.painter()
+                    .vline(pane.left(), pane.y_range(), (1., p.line));
+                let n = d.changes.len();
+                ui.painter().text(
+                    pane.min + vec2(14., 17.),
+                    Align2::LEFT_CENTER,
+                    format!("Changed files   {n}"),
+                    bold(12.5),
+                    p.text,
+                );
+                let view = box_at(pane.right() - 101., pane.top() + 5., 90., 23.);
+                if hit(ui, view, "view_all", p, false).clicked() {
+                    self.panel = Panel::Changes;
+                    self.load_panel(pool);
+                }
+                text(
+                    ui,
+                    view.center(),
+                    Align2::CENTER_CENTER,
+                    "View diff  →",
+                    12.,
+                    p.blue,
+                );
+                let body = box_at(
+                    pane.left() + 7.,
+                    pane.top() + 33.,
+                    pane.width() - 14.,
+                    pane.height() - 37.,
+                );
+                if n == 0 {
+                    text(
+                        ui,
+                        body.center(),
+                        Align2::CENTER_CENTER,
+                        "No file changes",
+                        13.,
+                        p.muted,
+                    );
+                    return;
+                }
+                surface(ui, body, p.soft, "summary_rows", |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    ScrollArea::vertical()
+                        .id_salt(self.revision())
+                        .auto_shrink([false, false])
+                        .show_rows(ui, 25., n, |ui, range| {
+                            for i in range {
+                                let c = &d.changes[i];
+                                let (row, _) = ui.allocate_exact_size(
+                                    vec2(ui.available_width(), 25.),
+                                    Sense::hover(),
+                                );
+                                let resp = hit(ui, row, i, p, false).on_hover_text(&c.path);
+                                let color = match c.index {
+                                    'A' => p.green,
+                                    'D' => p.red,
+                                    'R' => p.gold,
+                                    _ => p.blue,
+                                };
+                                let center = row.left_center() + vec2(15., 0.);
+                                ui.painter().rect_filled(
+                                    Rect::from_center_size(center, vec2(17., 17.)),
+                                    4,
+                                    color.gamma_multiply(0.14),
+                                );
+                                initial(ui, center, &c.index.to_string(), 10.5, color);
+                                let (dir, base) = c.path.rsplit_once('/').unwrap_or(("", &c.path));
+                                let x = row.left() + 32.;
+                                let width = row.right() - x - 8.;
+                                let name = clipped(
+                                    ui,
+                                    box_at(x, row.top(), width, 25.),
+                                    base,
+                                    p.text,
+                                    false,
+                                );
+                                if name.right() + 44. < row.right() {
+                                    clipped(
+                                        ui,
+                                        box_at(
+                                            name.right() + 10.,
+                                            row.top(),
+                                            row.right() - name.right() - 16.,
+                                            25.,
+                                        ),
+                                        dir,
+                                        p.muted,
+                                        false,
+                                    );
+                                }
+                                if resp.clicked() {
+                                    file = Some(c.clone());
+                                }
+                                resp.context_menu(|ui| {
+                                    if ui.button("Copy path").clicked() {
+                                        ui.ctx().copy_text(c.path.clone());
+                                        ui.close()
+                                    }
+                                    if ui.button("File history").clicked() {
+                                        cmds.push(Cmd::FileHistory(c.path.clone()));
+                                        ui.close()
+                                    }
+                                });
+                            }
+                        });
+                });
+            });
+        }
         if let Some(s) = jump {
             if let Some(i) = self.commits.iter().position(|c| c.sha == s) {
                 self.scroll_to = Some(i)
@@ -743,11 +974,17 @@ mod checkout_tests {
             Some(("0123456789abcdef".into(), true, false))
         );
         assert_eq!(
-            commit_checkout_target(&commit("0123456789abcdef", "tag: v0.2.7, origin/main"), &local),
+            commit_checkout_target(
+                &commit("0123456789abcdef", "tag: v0.2.7, origin/main"),
+                &local
+            ),
             Some(("0123456789abcdef".into(), true, false))
         );
         assert_eq!(
-            commit_checkout_target(&commit("0123456789abcdef", "feature/ui, origin/feature/ui"), &local),
+            commit_checkout_target(
+                &commit("0123456789abcdef", "feature/ui, origin/feature/ui"),
+                &local
+            ),
             Some(("feature/ui".into(), false, false))
         );
         assert_eq!(

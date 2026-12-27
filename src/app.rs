@@ -26,6 +26,7 @@ mod local;
 mod progress;
 mod resolve;
 mod update;
+mod upstream;
 mod windows;
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Page {
@@ -43,6 +44,11 @@ enum Panel {
 }
 #[derive(Default)]
 struct Tab {
+    checked: Option<(Instant, String)>,
+    remote_result: Option<(Instant, String)>,
+    opened: Option<Instant>,
+    first_page: bool,
+    history_due: bool,
     id: usize,
     root: PathBuf,
     dir: PathBuf,
@@ -126,9 +132,15 @@ impl Tab {
             return;
         }
         self.errors.clear();
-        self.read(pool, Read::Status);
+        if !self.pending[1] {
+            self.read(pool, Read::Status);
+        }
         self.read(pool, Read::Refs);
-        self.history(pool);
+        if self.pending[3] {
+            self.history_due = true;
+        } else {
+            self.history(pool);
+        }
         if self.page == Page::Stash {
             self.clear_file();
             self.detail = None;
@@ -136,10 +148,14 @@ impl Tab {
     }
     fn history(&mut self, pool: &Pool) {
         self.debounce = None;
+        self.first_page = self.limit > 128
+            && self.commits.is_empty()
+            && self.history_filter.is_empty()
+            && self.path_filter.is_empty();
         self.read(
             pool,
             Read::History(
-                self.limit,
+                if self.first_page { 128 } else { self.limit },
                 self.history_filter.clone(),
                 self.branch_filter.clone(),
                 self.path_filter.clone(),
@@ -325,8 +341,10 @@ impl Tab {
                 }
             }
             Data::History(commits) => {
+                let expand = self.first_page && commits.len() == 128;
                 self.commits = commits;
-                if self.go_head && self.page == Page::History {
+                let refresh = std::mem::take(&mut self.history_due);
+                if self.go_head && self.page == Page::History && !expand && !refresh {
                     self.go_head = false;
                     self.jump_head(pool);
                 }
@@ -336,15 +354,27 @@ impl Tab {
                         .split("..")
                         .all(|s| self.commits.iter().any(|c| c.sha == s))
                 {
+                    let selected = self
+                        .commits
+                        .iter()
+                        .position(|c| {
+                            c.refs
+                                .split(", ")
+                                .any(|v| v == "HEAD" || v.starts_with("HEAD -> "))
+                        })
+                        .unwrap_or(0);
                     self.sha = self
                         .commits
-                        .first()
+                        .get(selected)
                         .map(|c| c.sha.clone())
                         .unwrap_or_default();
                     if self.page == Page::History {
                         self.select(pool, self.sha.clone());
-                        self.scroll_to = Some(0);
+                        self.scroll_to = Some(selected);
                     }
+                }
+                if expand || refresh {
+                    self.history(pool)
                 }
             }
             Data::Detail(s, d) => {
@@ -381,6 +411,11 @@ impl Tab {
         }
     }
     fn poll(&mut self, pool: &Pool, ctx: &Context) {
+        // A wakeup racing the first native frame can be coalesced by winit.
+        // Poll only while there is unfinished work; idle windows stay asleep.
+        if self.pending.iter().any(|&b| b) || self.busy() {
+            ctx.request_repaint_after(Duration::from_millis(65));
+        }
         if let Some(m) = &self.monitor {
             let flags = m.dirty.swap(0, Ordering::Relaxed);
             if flags != 0 {
@@ -501,6 +536,7 @@ enum Popup {
     Stats,
 }
 pub(crate) struct App {
+    check: Option<upstream::Check>,
     updater: update::Updater,
     resolver: Option<resolve::Resolver>,
     pool: Pool,
@@ -574,6 +610,7 @@ impl App {
         };
         crate::style::setup(ctx, dark, cfg.motion);
         let mut app = Self {
+            check: None,
             updater: update::Updater::default(),
             resolver: None,
             pool: Pool::new(ctx.clone()),
@@ -758,6 +795,24 @@ impl App {
                     t.changed = None;
                     t.refresh_flags = 0;
                     let ok = res.is_ok();
+                    if ok
+                        && matches!(
+                            title.as_str(),
+                            "Checkout" | "Match remote" | "Pull" | "Commit" | "Reset branch"
+                        )
+                    {
+                        t.go_head = true;
+                        t.branch_filter.clear();
+                        t.path_filter.clear();
+                        t.history_filter.clear();
+                        t.sha.clear();
+                        t.invalidate(4);
+                        if t.page != Page::Local {
+                            t.page = Page::History;
+                            t.detail = None;
+                            t.clear_file();
+                        }
+                    }
                     let push = title == "Commit" && ok && t.after_push;
                     t.after_push = false;
                     let output = match res {
@@ -819,7 +874,11 @@ impl App {
                             self.active = old
                         }
                     }
-                    if ok {
+                    if ok && title == "Match remote" {
+                        self.toast(
+                            "Matched remote. See Tools → Git operations for recovery details.",
+                        )
+                    } else if ok {
                         self.toast(format!("{title} completed"))
                     }
                     if push && self.active == i {
@@ -839,7 +898,7 @@ impl App {
             if self
                 .tabs
                 .iter()
-                .all(|t| !t.pending[0] && !t.pending[2] && !t.pending[3])
+                .all(|t| !t.pending[0] && !t.pending[2] && (!t.pending[3] || !t.commits.is_empty()))
                 && let Some(path) = self.workspace_queue.pop_front()
             {
                 let old = self.active;
@@ -961,6 +1020,26 @@ impl App {
             return;
         }
         let tab = &mut self.tabs[self.active];
+        if tab.refs.branch == "HEAD" && tab.op.is_empty() {
+            let row = box_at(area.left(), area.top(), area.width(), 34.);
+            surface(ui, row, p.soft, "detached", |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(10.);
+                    ui.colored_label(p.gold, "Detached HEAD");
+                    ui.label("Viewing a commit. Switch to a local branch before pulling.");
+                    let b = tab.return_branch();
+                    let label = if b.is_empty() {
+                        "Checkout…".into()
+                    } else {
+                        format!("Switch to {b}…")
+                    };
+                    if ui.button(label).clicked() {
+                        self.cmds.push(Cmd::Action(Action::Checkout, b.into()));
+                    }
+                });
+            });
+            area.min.y += 40.;
+        }
         if !tab.op.is_empty() {
             let bar = box_at(area.left(), area.top(), area.width(), 33.);
             surface(ui, bar, p.select, "operation", |ui| {
@@ -1026,13 +1105,13 @@ impl App {
             && self.dialog.is_none()
             && matches!(
                 mode.as_str(),
-                "pull" | "push" | "fetch" | "branch" | "checkout" | "merge"
+                "pull" | "match" | "push" | "fetch" | "branch" | "checkout" | "merge"
             )
             && start.elapsed() < Duration::from_secs(10)
         {
             self.cmds.push(Cmd::Action(
                 match mode.as_str() {
-                    "pull" => Action::Pull,
+                    "pull" | "match" => Action::Pull,
                     "fetch" => Action::Fetch,
                     "checkout" => Action::Checkout,
                     "branch" => Action::Branch,
@@ -1041,13 +1120,17 @@ impl App {
                 },
                 String::new(),
             ));
+            let demo_match = mode == "match";
             self.dispatch(ctx);
+            if demo_match && let Some(d) = &mut self.dialog {
+                d.preview_match();
+            }
             self.preview.as_mut().unwrap().2 = Instant::now();
             ctx.request_repaint();
             return;
         }
         if !self.captured
-            && (ready && start.elapsed() > Duration::from_millis(780)
+            && (ready && (mode == "startup" || start.elapsed() > Duration::from_millis(780))
                 || start.elapsed() > Duration::from_secs(12))
         {
             if matches!(mode.as_str(), "changes" | "image")
@@ -1099,7 +1182,11 @@ impl App {
         if start.elapsed() > Duration::from_secs(18) {
             ctx.send_viewport_cmd(ViewportCommand::Close)
         }
-        ctx.request_repaint_after(Duration::from_millis(60))
+        if mode != "startup" || self.captured {
+            ctx.request_repaint_after(Duration::from_millis(60))
+        } else {
+            ctx.request_repaint_after(Duration::from_secs(12));
+        }
     }
 }
 impl eframe::App for App {
@@ -1108,6 +1195,9 @@ impl eframe::App for App {
     }
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.receive(ctx);
+        if !cfg!(test) {
+            self.background(ctx);
+        }
         let dark = if self.cfg.system {
             ctx.system_theme() == Some(Theme::Dark)
         } else {
@@ -1133,7 +1223,11 @@ impl eframe::App for App {
             self.toast("Wait for Git to finish or use Stop before closing.");
         }
         let focused = ctx.input(|i| i.focused);
-        if focused && !self.focused && self.initial.elapsed() > Duration::from_secs(2) {
+        if focused
+            && !self.focused
+            && self.initial.elapsed() > Duration::from_secs(2)
+            && !self.tabs[self.active].pending[3]
+        {
             self.tabs[self.active].refresh(&self.pool)
         }
         self.focused = focused;

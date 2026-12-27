@@ -386,3 +386,116 @@ fn welcome_button_has_room_for_the_hover_border() {
         );
     }
 }
+
+#[test]
+fn idle_open_first_page_fetch_and_detached_recovery() {
+    let root = std::env::temp_dir().join(format!(
+        "redgit-upstream-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let git = |args: &[&str]| {
+        let result = fixture_command()
+            .current_dir(&root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("none"))
+            .args([
+                "-c",
+                "user.email=unit@example.invalid",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{args:?} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8_lossy(&result.stdout).trim().to_string()
+    };
+    git(&["init", "-b", "main", "origin"]);
+    git(&["-C", "origin", "commit", "--allow-empty", "-m", "First"]);
+    git(&["clone", "origin", "local"]);
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![root.join("local")], None);
+    app.cfg.watch = false;
+    until(&mut app, &ctx, |t| {
+        t.ready && !t.pending[2] && t.detail.is_some()
+    });
+    assert_eq!(app.tabs.len(), 1);
+    let first = app.tabs[0].sha.clone();
+    git(&[
+        "-C",
+        "origin",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Remote change",
+    ]);
+    app.tabs[0].opened = Some(Instant::now() - Duration::from_secs(5));
+    app.cfg.fetch_minutes = 0;
+    app.background(&ctx);
+    assert!(app.check.is_none());
+    app.cfg.fetch_minutes = 5;
+    app.background(&ctx);
+    assert!(app.check.is_some());
+    let start = Instant::now();
+    while app.tabs[0].refs.behind != 1 || app.tabs[0].commits.len() != 2 {
+        frame(&mut app, &ctx, vec![]);
+        app.background(&ctx);
+        assert!(
+            start.elapsed() < Duration::from_secs(12),
+            "background fetch failed: {:?}",
+            app.tabs[0].log
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(app.tabs[0].sha, first);
+    assert_eq!(git(&["-C", "local", "rev-parse", "HEAD"]), first);
+    assert_eq!(app.tabs[0].log.len(), 1);
+    assert!(app.check.is_none());
+    git(&["-C", "local", "switch", "--detach", "HEAD"]);
+    app.tabs[0].refresh(&app.pool);
+    until(&mut app, &ctx, |t| {
+        t.refs.branch == "HEAD" && !t.pending.iter().any(|b| *b)
+    });
+    assert_eq!(app.tabs[0].return_branch(), "main");
+    app.cmds.push(Cmd::Action(Action::Pull, String::new()));
+    app.dispatch(&ctx);
+    assert!(app.dialog.is_some() && !app.tabs[0].busy());
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn initial_history_is_bounded_and_expands_without_tab_switch() {
+    let ctx = Context::default();
+    let pool = Pool::new(ctx.clone());
+    let mut tab = Tab {
+        limit: 20000,
+        root: std::env::temp_dir().join("redgit-no-such-directory"),
+        ..Tab::default()
+    };
+    tab.history(&pool);
+    assert!(tab.first_page);
+    let commits = (0..128)
+        .map(|i| Commit {
+            sha: format!("{i:040x}"),
+            ..Default::default()
+        })
+        .collect();
+    tab.apply(Data::History(commits), &pool, &mut Config::default(), &ctx);
+    assert!(!tab.first_page);
+    assert!(tab.pending[3]);
+    assert_eq!(tab.commits.len(), 128);
+    assert_eq!(tab.seq[3], 2);
+}

@@ -13,6 +13,8 @@ mod options;
 mod rebase;
 pub use rebase::{RebaseEditor, rebase_helper};
 mod runner;
+mod sync;
+pub use sync::background_fetch;
 
 macro_rules! actions {
     ($($kind:ident => $text:literal),+ $(,)?) => {
@@ -66,6 +68,12 @@ pub struct Dialog {
 }
 
 impl Dialog {
+    pub fn preview_match(&mut self) {
+        if self.action == Action::Pull {
+            self.choice = 3;
+            self.flags[1] = false;
+        }
+    }
     pub fn bind_owner(&mut self, tab_id: usize) {
         self.owner = Some(tab_id);
     }
@@ -174,6 +182,7 @@ pub struct Job {
     steps: Vec<Step>,
     restore_stash: bool,
     expected_branch: Option<String>,
+    match_target: Option<(String, String)>,
     invalid: Option<String>,
 }
 

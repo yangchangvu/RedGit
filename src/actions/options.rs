@@ -1,7 +1,7 @@
 //! Branch choices come from the current tab's ref snapshot. Opening a dialog
 //! never contacts a remote, and a newly typed remote branch remains valid.
 use super::{Action, Dialog, branch_picker::branch_picker};
-use eframe::egui::{self, Button, Color32, RichText, Stroke, Ui, vec2};
+use eframe::egui::{self, Color32, RichText, Stroke, Ui, vec2};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -52,8 +52,7 @@ fn segment(ui: &mut Ui, choice: &mut usize, items: &[&str]) -> bool {
             ((ui.available_width() - 5. * (items.len() as f32 - 1.)) / items.len() as f32).floor();
         for (i, s) in items.iter().enumerate() {
             let active = i == *choice;
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(width, 30.), egui::Sense::click());
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 30.), egui::Sense::click());
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, *s)
@@ -87,7 +86,7 @@ fn segment(ui: &mut Ui, choice: &mut usize, items: &[&str]) -> bool {
                 rect,
                 6,
                 bg,
-                Stroke::new(if active { 1.25 } else { 1.0 }, stroke),
+                Stroke::new(if active { 1.25 } else { 1.0_f32 }, stroke),
                 egui::StrokeKind::Inside,
             );
             ui.painter().text(
@@ -286,6 +285,10 @@ impl Dialog {
             remote_choice(ui, &self.remotes, &mut self.remote);
             draw(ui, &self.remote);
         }
+        if (remote != self.remote || old != self.target) && self.action == Action::Pull {
+            self.flags[1] = false;
+            self.error.clear();
+        }
         if remote != self.remote {
             self.remote_changed();
             self.refs.handled = true
@@ -445,11 +448,35 @@ impl Dialog {
         match self.action {
             Pull => {
                 ui.label("Update method");
-                self.refs.handled |= segment(
+                if segment(
                     ui,
                     &mut self.choice,
-                    &["Rebase", "Merge", "Fast-forward only"],
-                );
+                    &["Rebase", "Merge", "FF only", "Match remote"],
+                ) {
+                    self.refs.handled = true;
+                    self.flags[1] = false;
+                    self.error.clear();
+                }
+                if self.choice == 3 {
+                    warning(
+                        ui,
+                        "For rewritten history. Fetch the selected branch and replace the local branch tip without merging. The old tip is saved in a recovery ref.",
+                    );
+                    secondary(
+                        ui,
+                        "Commit or stash changes first. Find the recovery ref in Git operations.",
+                    );
+                    self.refs.handled |= ui
+                        .checkbox(
+                            &mut self.flags[1],
+                            format!(
+                                "Replace {} with {}/{}",
+                                self.branch, self.remote, self.target
+                            ),
+                        )
+                        .changed();
+                    return;
+                }
                 secondary(
                     ui,
                     [
