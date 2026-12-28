@@ -25,6 +25,7 @@ mod input;
 mod local;
 mod progress;
 mod resolve;
+mod stashes;
 mod update;
 mod upstream;
 mod windows;
@@ -33,7 +34,6 @@ enum Page {
     #[default]
     History,
     Local,
-    Stash,
 }
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Panel {
@@ -62,6 +62,7 @@ struct Tab {
     hover: Option<(usize, Instant)>,
     refs: Refs,
     commits: Vec<Commit>,
+    commit_count: usize,
     changes: Vec<Change>,
     detail: Option<Arc<Detail>>,
     tree: Vec<String>,
@@ -69,7 +70,8 @@ struct Tab {
     panel: Panel,
     go_head: bool,
     sha: String,
-    stash: String,
+    stashes_closed: bool,
+    reveal_stash: bool,
     history_filter: String,
     branch_filter: String,
     all_refs: bool,
@@ -147,10 +149,6 @@ impl Tab {
             self.history_due = true;
         } else {
             self.history(pool);
-        }
-        if self.page == Page::Stash {
-            self.clear_file();
-            self.detail = None;
         }
     }
     fn history_scope(&self) -> Option<String> {
@@ -233,11 +231,7 @@ impl Tab {
         self.invalidate(5);
         self.clear_file();
         self.tree.clear();
-        if self.page == Page::Stash {
-            self.stash = sha.clone()
-        } else {
-            self.sha = sha.clone()
-        }
+        self.sha = sha.clone();
         self.detail = self
             .detail_cache
             .iter()
@@ -247,16 +241,12 @@ impl Tab {
             return;
         }
         if self.detail.is_none() {
-            self.read(pool, Read::Detail(sha));
+            self.read(pool, Read::Detail(sha, self.selected_stash().is_some()));
         }
         self.load_panel(pool);
     }
     fn revision(&self) -> &str {
-        if self.page == Page::Stash {
-            &self.stash
-        } else {
-            &self.sha
-        }
+        &self.sha
     }
     fn load_panel(&mut self, pool: &Pool) {
         if self.page == Page::Local {
@@ -286,18 +276,7 @@ impl Tab {
         } else if self.panel == Panel::Changes
             && let Some(c) = self.detail.as_ref().and_then(|d| d.changes.first())
         {
-            self.show_file(
-                pool,
-                File::new(
-                    if self.page == Page::Stash {
-                        "stash"
-                    } else {
-                        "history"
-                    },
-                    self.revision(),
-                    c,
-                ),
-            );
+            self.show_file(pool, File::new(self.diff_mode(), self.revision(), c));
         }
     }
     fn switch(&mut self, pool: &Pool, page: Page) {
@@ -311,17 +290,6 @@ impl Tab {
                 self.load_panel(pool)
             }
             Page::History => self.select(pool, self.sha.clone()),
-            Page::Stash => {
-                self.panel = Panel::Changes;
-                self.select(
-                    pool,
-                    self.refs
-                        .stashes
-                        .first()
-                        .map(|s| stash_ref(s))
-                        .unwrap_or_default(),
-                )
-            }
         }
     }
     fn apply(&mut self, data: Data, pool: &Pool, config: &mut Config, ctx: &Context) {
@@ -343,7 +311,8 @@ impl Tab {
                 let first = self.refs.branch.is_empty();
                 let check = std::mem::take(&mut self.check_tips);
                 let tips_changed = check && self.refs.snapshot != refs.snapshot;
-                let update_stash = !check || self.refs.stashes != refs.stashes;
+                let update_stash = self.refs.stashes != refs.stashes;
+                let was_stash = self.selected_stash().is_some();
                 self.refs = *refs;
                 if tips_changed
                     || self.history_scope() != previous
@@ -355,16 +324,15 @@ impl Tab {
                         self.history(pool)
                     }
                 }
-                if update_stash && self.page == Page::Stash {
-                    let s = self
-                        .refs
-                        .stashes
-                        .iter()
-                        .find(|s| stash_ref(s) == self.stash)
-                        .or_else(|| self.refs.stashes.first())
-                        .map(|s| stash_ref(s))
-                        .unwrap_or_default();
-                    self.select(pool, s);
+                if update_stash {
+                    self.merge_stashes();
+                    if was_stash && self.selected_stash().is_none() {
+                        self.sha.clear();
+                        if self.page == Page::History {
+                            self.select(pool, String::new());
+                            self.jump_head(pool);
+                        }
+                    }
                 }
             }
             Data::Status(changes, state) => {
@@ -406,7 +374,9 @@ impl Tab {
             }
             Data::History(commits) => {
                 let expand = self.first_page && commits.len() == 128;
+                self.commit_count = commits.len();
                 self.commits = commits;
+                self.merge_stashes();
                 let refresh = std::mem::take(&mut self.history_due);
                 if self.go_head && self.page == Page::History && !expand && !refresh {
                     self.go_head = false;
@@ -443,7 +413,7 @@ impl Tab {
             }
             Data::Detail(s, d) => {
                 let d = Arc::new(d);
-                if !s.starts_with("stash@") && d.changes.len() < 3000 {
+                if d.changes.len() < 3000 {
                     self.detail_cache.push_front((s, d.clone()));
                     self.detail_cache.truncate(64);
                 }
@@ -567,13 +537,6 @@ impl Tab {
         self.cancel = Some(pool.run(self.id, path, job, env));
     }
 }
-fn stash_ref(label: &str) -> String {
-    label
-        .split_once(':')
-        .map(|(v, _)| v)
-        .unwrap_or(label)
-        .into()
-}
 fn repo_name(p: &Path) -> String {
     p.file_name()
         .unwrap_or(p.as_os_str())
@@ -593,6 +556,7 @@ enum Cmd {
     Activate(usize),
     Restore,
     Page(Page),
+    Stashes,
     Action(Action, String),
     Run(Job),
     Confirm(String, Job),
@@ -1239,6 +1203,12 @@ impl App {
             && (ready && (mode == "startup" || start.elapsed() > Duration::from_millis(780))
                 || start.elapsed() > Duration::from_secs(12))
         {
+            if mode == "stashes" && tab.selected_stash().is_none() && !tab.refs.stashes.is_empty() {
+                self.cmds.push(Cmd::Stashes);
+                self.preview.as_mut().unwrap().2 = Instant::now();
+                ctx.request_repaint();
+                return;
+            }
             if matches!(mode.as_str(), "changes" | "image")
                 && tab.local_file.is_none()
                 && let Some(c) = tab.changes.iter().find(|c| {

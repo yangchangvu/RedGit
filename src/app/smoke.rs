@@ -627,3 +627,123 @@ fn menu_bar_hover_changes_roots_only_while_open() {
     tick(&mut app, vec![hover(1)]);
     assert_eq!(active(), None);
 }
+
+#[test]
+fn sidebar_stash_click_reveals_commit_and_survives_renumbering() {
+    let root = std::env::temp_dir().join(format!(
+        "redgit-stash-ui-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&root).unwrap();
+    let git = |args: &[&str]| {
+        let out = fixture_command()
+            .current_dir(&root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("none"))
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "--allow-empty", "-m", "base"]);
+    fs::write(root.join("asset.txt"), "preserved\n").unwrap();
+    git(&["stash", "push", "-u", "-m", "Shelved art"]);
+    for n in 0..20 {
+        git(&["commit", "--allow-empty", "-m", &format!("row {n}")]);
+    }
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![root.clone()], None);
+    until(&mut app, &ctx, |t| t.commits.len() == 22 && !t.pending[3]);
+    assert_eq!(app.tabs[0].commit_count, 21);
+    let original = app.tabs[0].refs.stashes[0].sha.clone();
+    app.tabs[0].switch(&app.pool, Page::Local);
+    let locate = |app: &mut App, label: &str| {
+        let output = ctx.run(
+            RawInput {
+                screen_rect: Some(box_at(0., 0., 1280., 720.)),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| app.content(ui, ui.max_rect()));
+            },
+        );
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| {
+                if let Shape::Text(t) = &shape.shape
+                    && t.galley.job.text == label
+                {
+                    Some(t.pos + t.galley.rect.size() * 0.5)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| panic!("Missing visible label {label}"))
+    };
+    let point = locate(&mut app, "Shelved art");
+    assert!(point.x < 246.);
+    click(&mut app, &ctx, point.x, point.y);
+    until(&mut app, &ctx, |t| t.sha == original && t.detail.is_some());
+    let t = &app.tabs[0];
+    assert!(t.page == Page::History && t.panel == Panel::Commit);
+    assert_eq!(t.detail.as_ref().unwrap().changes[0].path, "asset.txt");
+    let chip = locate(&mut app, "stash@{0}");
+    assert!(
+        chip.x > 246. && chip.y < 455.,
+        "graph did not scroll to the stash: {chip:?}"
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![Event::Key {
+            key: Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert!(
+        app.dialog.is_some() && !app.tabs[0].busy(),
+        "Delete must ask before removing a stash"
+    );
+    app.dialog = None;
+    fs::write(root.join("second.txt"), "another\n").unwrap();
+    git(&["stash", "push", "-u", "-m", "Another edit"]);
+    app.tabs[0].refresh(&app.pool);
+    until(&mut app, &ctx, |t| {
+        t.refs.stashes.len() == 2 && !t.pending[3]
+    });
+    assert_eq!(app.tabs[0].sha, original);
+    assert_eq!(app.tabs[0].selected_stash().unwrap().refs, "stash@{1}");
+    git(&["stash", "drop", "stash@{1}"]);
+    app.tabs[0].refresh(&app.pool);
+    until(&mut app, &ctx, |t| {
+        t.refs.stashes.len() == 1 && !t.pending.iter().any(|busy| *busy) && t.detail.is_some()
+    });
+    assert_ne!(app.tabs[0].sha, original);
+    assert!(app.tabs[0].commits.iter().all(|c| c.sha != original));
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
+}

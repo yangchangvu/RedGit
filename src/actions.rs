@@ -13,6 +13,7 @@ mod options;
 mod rebase;
 pub use rebase::{RebaseEditor, rebase_helper};
 mod runner;
+mod stash;
 mod sync;
 pub use sync::background_fetch;
 
@@ -35,7 +36,8 @@ actions! {
     Merge => "Merge", Rebase => "Rebase", CherryPick => "Cherry-pick",
     Revert => "Revert commit", Reset => "Reset branch", Discard => "Discard changes",
     DeleteFile => "Delete untracked file", Ours => "Use ours", Theirs => "Use theirs",
-    StashPop => "Pop stash", StashApply => "Apply stash", StashDrop => "Drop stash",
+    StashRename => "Rename stash", StashPatch => "Save as Patch",
+    StashPop => "Pop stash", StashApply => "Apply stash", StashDrop => "Delete stash",
     StashBranch => "Branch from stash", Clone => "Clone repository", Init => "Initialize repository",
     RenameBranch => "Rename branch", DeleteBranch => "Delete branch", DeleteTag => "Delete tag",
     AddRemote => "Add remote", EditRemote => "Edit remote", RemoveRemote => "Remove remote",
@@ -62,6 +64,7 @@ pub struct Dialog {
     note: String,
     choice: usize,
     flags: [bool; 4],
+    stash: Option<stash::Target>,
     dirty_changes: usize,
     focus: bool,
     error: String,
@@ -142,6 +145,7 @@ impl Dialog {
             note: String::new(),
             choice: 0,
             flags,
+            stash: None,
             dirty_changes: 0,
             focus: true,
             error: String::new(),
@@ -154,6 +158,8 @@ struct Step {
     args: Vec<String>,
     stdin: Vec<u8>,
     plan: Option<rebase::Plan>,
+    stash_guard: Option<stash::Target>,
+    patch: Option<PathBuf>,
 }
 
 impl Step {

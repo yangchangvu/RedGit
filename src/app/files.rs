@@ -223,6 +223,7 @@ impl Tab {
                 changes[i].path.as_str()
             }
         };
+        let diff_mode = self.diff_mode();
         let list = &mut self.detail_list;
         let mut next = None;
         let mut fold = None;
@@ -459,15 +460,7 @@ impl Tab {
                     old: String::new(),
                 }
             } else {
-                File::new(
-                    if self.page == Page::Stash {
-                        "stash"
-                    } else {
-                        "history"
-                    },
-                    &revision,
-                    &changes[i],
-                )
+                File::new(diff_mode, &revision, &changes[i])
             });
         }
         if let Some(dir) = select_dir {

@@ -113,7 +113,7 @@ impl App {
                     self.cmds.push(Cmd::Page(Page::History));
                 }
             } else if ctrl && !m.alt && key(Key::Num3) {
-                self.cmds.push(Cmd::Page(Page::Stash));
+                self.cmds.push(Cmd::Stashes);
             } else if ctrl && !m.alt && key(Key::Num0) {
                 t.focus_head(&self.pool);
             } else if ctrl && !m.alt && ctx.input(|i| i.key_pressed(Key::F)) {
@@ -150,6 +150,13 @@ impl App {
                     t.stage(t.staged, true, None, &mut self.cmds);
                 }
             } else if t.page == Page::History && !ctx.wants_keyboard_input() && m.is_none() {
+                if key(Key::Delete)
+                    && !t.busy()
+                    && let Some(stash) = t.selected_stash()
+                {
+                    self.cmds
+                        .push(Cmd::Action(Action::StashDrop, stash.refs.clone()));
+                }
                 if key(Key::ArrowDown) {
                     t.select_adjacent(&self.pool, 1);
                 }
@@ -332,6 +339,17 @@ impl App {
                 Cmd::Page(page) => {
                     if t.ready {
                         t.switch(&self.pool, page);
+                    }
+                }
+                Cmd::Stashes => {
+                    if t.ready {
+                        if let Some(stash) = t.refs.stashes.first() {
+                            t.sidebar_filter.clear();
+                            t.reveal_stash = true;
+                            t.jump_stash(&self.pool, stash.sha.clone());
+                        } else {
+                            self.git_dialog(Action::Stash, "");
+                        }
                     }
                 }
                 Cmd::Action(action, target) => self.git_dialog(action, &target),

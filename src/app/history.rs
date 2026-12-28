@@ -135,55 +135,7 @@ impl Tab {
             p,
         );
         surface(ui, a, p.bg, "history", |ui| {
-            if self.page == Page::Stash {
-                ui.set_min_width(a.width());
-                ui.add_space(4.);
-                ui.horizontal(|ui| {
-                    ui.add_space(6.);
-                    ui.strong("Stashes");
-                    if ui.button("+   Stash changes").clicked() {
-                        cmds.push(Cmd::Action(Action::Stash, String::new()))
-                    }
-                });
-                if self.refs.stashes.is_empty() {
-                    text(
-                        ui,
-                        a.center(),
-                        Align2::CENTER_CENTER,
-                        "No stashes",
-                        13.,
-                        p.muted,
-                    );
-                }
-                let mut next = None;
-                ScrollArea::vertical().show(ui, |ui| {
-                    for s in &self.refs.stashes {
-                        let key = stash_ref(s);
-                        let r = ui.selectable_label(self.stash == key, s);
-                        if r.clicked() {
-                            next = Some(key.clone())
-                        }
-                        r.context_menu(|ui| {
-                            action_menu(
-                                ui,
-                                cmds,
-                                &[
-                                    Action::StashApply,
-                                    Action::StashPop,
-                                    Action::StashBranch,
-                                    Action::StashDrop,
-                                ],
-                                &key,
-                            )
-                        });
-                    }
-                });
-                if let Some(s) = next {
-                    self.select(pool, s)
-                }
-            } else {
-                self.graph(ui, a, p, pool, cmds)
-            }
+            self.graph(ui, a, p, pool, cmds)
         });
         surface(ui, b, p.bg, "details", |ui| {
             ui.painter().hline(b.x_range(), b.top() + 31., (1., p.line));
@@ -516,7 +468,7 @@ impl Tab {
                             clicked = Some(c.sha.clone())
                         }
                     }
-                    if double_click(&response, &c.sha) {
+                    if !c.is_stash() && double_click(&response, &c.sha) {
                         clicked = Some(c.sha.clone());
                         if let Some((target, detach, ambiguous)) =
                             commit_checkout_target(c, &self.refs.branches)
@@ -540,6 +492,10 @@ impl Tab {
                     let sha = &c.sha;
                     response.context_menu(|ui| {
                         ui.spacing_mut().item_spacing = vec2(4., 2.);
+                        if c.is_stash() {
+                            super::stashes::menu(ui, cmds, c);
+                            return;
+                        }
                         if !self.sha.is_empty()
                             && self.sha != *sha
                             && ui.button("Compare with selected commit").clicked()
@@ -616,7 +572,9 @@ impl Tab {
                         Stroke::new(1.7_f32, lane_color(c.color)),
                     );
                     let mut start = x(c.lanes.max(c.lane + 1) - 1) + 11.;
-                    if !c.refs.is_empty() {
+                    if c.is_stash() {
+                        start = super::stashes::badge(ui, start, y, author, &c.refs, p);
+                    } else if !c.refs.is_empty() {
                         for name in c.refs.split(", ").take(3) {
                             let active_branch = name == "HEAD" || name.starts_with("HEAD -> ");
                             let name = name.trim_start_matches("HEAD -> ");
@@ -651,7 +609,17 @@ impl Tab {
                         }
                     }
                     let subject = box_at(start, y, author - start - 5., 24.);
-                    let label = clipped(ui, subject, &c.subject, p.text, head);
+                    let label = clipped(
+                        ui,
+                        subject,
+                        &c.subject,
+                        if c.is_stash() && !chosen {
+                            p.muted
+                        } else {
+                            p.text
+                        },
+                        head,
+                    );
                     let cropped_author = hash > author
                         && c.author.chars().count() as f32 * 7.4 > hash - author - 35.;
                     if response.hovered()
@@ -688,8 +656,13 @@ impl Tab {
         });
         if let Some(s) = clicked {
             self.select(pool, s);
+            if self.selected_stash().is_some() {
+                self.stashes_closed = false;
+                self.reveal_stash = true;
+            }
             self.hover = None
         } else if let Some(row) = hovered
+            && !self.commits[row].is_stash()
             && !self.pending[8]
             && !self.pending[4]
             && !self.pending[6]
@@ -759,6 +732,12 @@ impl Tab {
             .find(|c| c.sha == rev)
             .map(|c| c.refs.as_str())
             .unwrap_or("");
+        let stash_title = self
+            .refs
+            .stashes
+            .iter()
+            .find(|s| s.sha == rev)
+            .map(|c| c.subject.as_str());
         surface(ui, meta, p.bg, "metadata", |ui| {
             ScrollArea::vertical()
                 .id_salt(rev)
@@ -766,6 +745,7 @@ impl Tab {
                 .show(ui, |ui| {
                     ui.add_space(5.);
                     let (title, body) = d.message.split_once('\n').unwrap_or((&d.message, ""));
+                    let title = stash_title.unwrap_or(title);
                     ui.add(
                         Label::new(RichText::new(title).font(bold(15.)).color(p.text))
                             .wrap()
@@ -984,18 +964,7 @@ impl Tab {
         }
         if let Some(c) = file {
             self.panel = Panel::Changes;
-            self.show_file(
-                pool,
-                File::new(
-                    if self.page == Page::Stash {
-                        "stash"
-                    } else {
-                        "history"
-                    },
-                    self.revision(),
-                    &c,
-                ),
-            )
+            self.show_file(pool, File::new(self.diff_mode(), self.revision(), &c))
         }
     }
 }

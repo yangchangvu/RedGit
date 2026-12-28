@@ -41,7 +41,7 @@ pub enum Read {
     Status,
     Refs,
     History(usize, String, String, String, Option<String>),
-    Detail(String),
+    Detail(String, bool),
     Tree(String),
     File(File),
     Recover,
@@ -54,7 +54,7 @@ impl Read {
             Self::Status => 1,
             Self::Refs => 2,
             Self::History(..) => 3,
-            Self::Detail(_) => 4,
+            Self::Detail(..) => 4,
             Self::Tree(_) => 5,
             Self::File(_) => 6,
             Self::Recover => 7,
@@ -123,8 +123,8 @@ impl Task {
             } else {
                 git::file_history(r, &p, n)?
             }),
-            Read::Detail(sha) => {
-                let d = git::detail(r, &sha)?;
+            Read::Detail(sha, stash) => {
+                let d = git::read_detail(r, &sha, stash)?;
                 Data::Detail(sha, d)
             }
             Read::Tree(sha) => Data::Tree(git::tree(r, &sha)?),

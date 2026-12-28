@@ -188,7 +188,15 @@ fn rename_stash_and_binary() {
     assert_eq!(r.email, "sample@example.invalid");
     assert_eq!(r.worktrees.len(), 1);
     assert_eq!(r.stashes.len(), 1);
-    assert!(r.stashes[0].starts_with("stash@{0}:"));
+    assert_eq!(r.stashes[0].refs, "stash@{0}");
+    assert_eq!(r.stashes[0].stash_label(), "Sample");
+    assert_eq!(
+        read_detail(repo, &r.stashes[0].sha, true)
+            .unwrap()
+            .changes
+            .len(),
+        2
+    );
     let details = detail(repo, "stash@{0}").unwrap();
     assert_eq!(details.changes.len(), 2);
     assert!(
@@ -302,4 +310,40 @@ fn current_scope_skips_disconnected_archives_but_keeps_incoming_commits() {
             .len(),
         1
     );
+}
+
+#[test]
+fn stashes_join_their_base_without_extra_index_lanes_or_duplicates() {
+    let row = |sha: &str, parent: &str, refs: &str| Commit {
+        sha: sha.into(),
+        refs: refs.into(),
+        parents: (!parent.is_empty())
+            .then(|| parent.to_owned())
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    let mut rows = vec![row("tip", "base", "HEAD"), row("base", "", "")];
+    graph(&mut rows);
+    let original = rows.clone();
+    let stashes = vec![
+        row("first", "base", "stash@{0}"),
+        row("second", "base", "stash@{1}"),
+        row("old", "other", "stash@{2}"),
+    ];
+    for _ in 0..2 {
+        place_stashes(&mut rows, &stashes, "first");
+        assert_eq!(
+            rows.iter().map(|r| r.sha.as_str()).collect::<Vec<_>>(),
+            ["tip", "first", "second", "base"]
+        );
+        assert_eq!(rows[0].edges.len(), 1);
+        assert_eq!(rows[1].edges.len(), 2);
+        assert_eq!(rows[1].edges[0].1, rows[3].lane);
+    }
+    place_stashes(&mut rows, &stashes, "old");
+    assert_eq!(rows[0].sha, "old");
+    assert!(rows[0].edges.is_empty());
+    place_stashes(&mut rows, &[], "");
+    assert_eq!(rows, original);
 }

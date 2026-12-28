@@ -19,7 +19,7 @@ pub struct Change {
     pub conflict: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Commit {
     pub sha: String,
     pub subject: String,
@@ -49,7 +49,7 @@ pub struct Refs {
     pub remote_branches: Vec<String>,
     pub tracking: std::collections::BTreeMap<String, String>,
     pub tags: Vec<String>,
-    pub stashes: Vec<String>,
+    pub stashes: Vec<Commit>,
     pub worktrees: Vec<String>,
     pub submodules: Vec<String>,
     pub name: String,
@@ -352,6 +352,9 @@ fn log(
     Ok(commits)
 }
 
+mod stashes;
+pub use stashes::place_stashes;
+
 fn graph(rows: &mut [Commit]) {
     // The renderer folds lanes after column 12. Bound the retained tracks too:
     // thousands of independent refs must not make the layout quadratic.
@@ -476,12 +479,7 @@ pub fn refs(repo: &Path) -> Result<Refs> {
     // Keep relatively expensive metadata off status refresh and the commit-selection path.
     thread::scope(|scope| {
         let branches = scope.spawn(|| list_refs(repo));
-        let stashes = scope.spawn(|| {
-            text(
-                repo,
-                &["stash", "list", "--no-show-signature", "--format=%gd: %s"],
-            )
-        });
+        let stashes = scope.spawn(|| stashes::list(repo));
         let worktrees = scope.spawn(|| text(repo, &["worktree", "list", "--porcelain", "-z"]));
         let remotes = scope.spawn(|| text(repo, &["remote"]));
         let identity = text(
@@ -491,12 +489,7 @@ pub fn refs(repo: &Path) -> Result<Refs> {
         let mut refs = branches
             .join()
             .map_err(|_| "Unable to read references.")??;
-        refs.stashes = stashes
-            .join()
-            .map_err(|_| "Unable to read stashes.")??
-            .lines()
-            .map(str::to_owned)
-            .collect();
+        refs.stashes = stashes.join().map_err(|_| "Unable to read stashes.")??;
         refs.remotes = remotes
             .join()
             .map_err(|_| "Unable to read remotes.")??
@@ -551,6 +544,10 @@ fn comparison(revision: &str) -> Option<(&str, &str)> {
         .then_some((a, b))
 }
 pub fn detail(repo: &Path, sha: &str) -> Result<Detail> {
+    read_detail(repo, sha, sha.starts_with("stash@{"))
+}
+
+pub fn read_detail(repo: &Path, sha: &str, stash: bool) -> Result<Detail> {
     if let Some((a, b)) = comparison(sha) {
         let files = text(
             repo,
@@ -615,7 +612,7 @@ pub fn detail(repo: &Path, sha: &str) -> Result<Detail> {
         .map(str::to_owned)
         .collect();
     let message = take()?.trim_end().to_owned();
-    let changes = if sha.starts_with("stash@{") && parents.len() >= 3 {
+    let changes = if stash && parents.len() >= 3 {
         // Untracked files are stored in a separate (third) parent.
         parse_names(&text(
             repo,

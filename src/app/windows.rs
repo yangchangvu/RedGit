@@ -401,7 +401,7 @@ impl App {
         if self.tabs[self.active].ready {
             add("Local Changes", "Ctrl+1", Cmd::Page(Page::Local));
             add("History", "Ctrl+2", Cmd::Page(Page::History));
-            add("Stashes", "Ctrl+3", Cmd::Page(Page::Stash));
+            add("Stashes", "Ctrl+3", Cmd::Stashes);
             add("Refresh", "F5", Cmd::Refresh);
             add("Show in folder", "Repository", Cmd::Folder);
             add("Open in console", "Repository", Cmd::Console);
@@ -587,7 +587,7 @@ impl Stats {
         let mut counts: HashMap<&str, usize> = HashMap::new();
         let mut monthly: HashMap<&str, usize> = HashMap::new();
         let mut merges = 0;
-        for c in &t.commits {
+        for c in t.commits.iter().filter(|c| !c.is_stash()) {
             *counts.entry(&c.author).or_default() += 1;
             if let Some(month) = c.date.get(..7) {
                 *monthly.entry(month).or_default() += 1;
@@ -661,7 +661,7 @@ fn stats_window(ui: &mut Ui, tab: &Tab, p: Palette) -> bool {
         .show(ui, |ui| {
             ui.columns(3, |columns| {
                 for (ui, (count, label)) in columns.iter_mut().zip([
-                    (tab.commits.len(), "Commits"),
+                    (tab.commit_count, "Commits"),
                     (stats.contributors, "Authors"),
                     (stats.merges, "Merges"),
                 ]) {

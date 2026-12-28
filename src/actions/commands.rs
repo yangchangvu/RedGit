@@ -8,7 +8,7 @@ fn value<'a>(s: &'a str, field: &str) -> Result<&'a str, String> {
     Ok(s)
 }
 
-fn name<'a>(s: &'a str, field: &str) -> Result<&'a str, String> {
+pub(super) fn name<'a>(s: &'a str, field: &str) -> Result<&'a str, String> {
     let s = value(s, field)?;
     if s.starts_with('+')
         || s.contains([' ', ':', '*', '\\', '?', '[', '^', '~'])
@@ -284,25 +284,8 @@ impl Dialog {
                 }
                 s
             }
-            StashBranch | StashPop | StashApply | StashDrop => {
-                let stash = target()?;
-                match self.action {
-                    StashBranch => cmd(&["stash", "branch", branch()?, stash]),
-                    StashDrop => cmd(&["stash", "drop", stash]),
-                    _ => {
-                        let mut s = cmd(&[
-                            "stash",
-                            if self.action == StashPop {
-                                "pop"
-                            } else {
-                                "apply"
-                            },
-                        ]);
-                        s.option(a, "--index");
-                        s.push(stash);
-                        s
-                    }
-                }
+            StashBranch | StashPop | StashApply | StashDrop | StashRename | StashPatch => {
+                return self.stash_job();
             }
             Discard | DeleteFile | Ours | Theirs => {
                 let file = &self.target;

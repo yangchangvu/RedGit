@@ -263,6 +263,8 @@ fn dialogs_render_without_running_git() {
         DeleteFile,
         Ours,
         Theirs,
+        StashRename,
+        StashPatch,
         StashPop,
         StashApply,
         StashDrop,
@@ -473,4 +475,48 @@ fn clone_collision_stays_in_dialog_and_retry_dispatches_once() {
     );
     assert_eq!(fs::read_to_string(taken.join(".keep")).unwrap(), "original");
     assert!(!parent.join("repo-2").exists());
+}
+
+#[test]
+fn stash_actions_keep_identity_and_export_complete_patch() {
+    use crate::engine::refs;
+    let r = Scratch::new();
+    fs::write(r.dir.join("tracked"), "base\n").unwrap();
+    r.git(&["add", "tracked"]);
+    r.git(&["commit", "-m", "base"]);
+    fs::write(r.dir.join("tracked"), "work\n").unwrap();
+    fs::write(r.dir.join("extra.bin"), [0, 5, 255, 8]).unwrap();
+    r.git(&["stash", "push", "-u", "-m", "first"]);
+    let job = |action, index: usize, name: &str| {
+        let refs = refs(&r.dir).unwrap();
+        let mut dialog = Dialog::new(action, &refs.stashes[index].refs, "main", &[]);
+        dialog.attach_refs(&refs, false);
+        dialog.name = name.into();
+        dialog.build().unwrap()
+    };
+    let original = r.git(&["rev-parse", "refs/stash"]);
+    let stale = job(Action::StashDrop, 0, "");
+    fs::write(r.dir.join("tracked"), "different\n").unwrap();
+    r.git(&["stash", "push", "-m", "second"]);
+    let run = |job: Job| job.run(&r.dir, &AtomicBool::new(false), |_| {}, &r.env);
+    assert!(run(stale).unwrap_err().contains("stash list changed"));
+    r.run(job(Action::StashRename, 1, "Artwork: review"));
+    assert_eq!(r.git(&["rev-parse", "refs/stash"]), original);
+    r.run(job(Action::StashRename, 0, "Ready for review"));
+    let list = refs(&r.dir).unwrap();
+    assert_eq!(list.stashes.len(), 2);
+    assert_eq!(list.stashes[0].stash_label(), "Ready for review");
+    assert_eq!(list.stashes[1].stash_label(), "second");
+    assert_eq!(list.stashes[0].sha, original.trim());
+    assert!(r.git(&["status", "--porcelain"]).is_empty());
+    r.run(job(Action::StashPatch, 0, "Review changes.patch"));
+    let patch = r.dir.join("Review changes.patch");
+    let bytes = fs::read(&patch).unwrap();
+    assert!(run(job(Action::StashPatch, 0, "Review changes.patch")).is_err());
+    assert_eq!(fs::read(&patch).unwrap(), bytes);
+    r.git(&["apply", "Review changes.patch"]);
+    assert_eq!(fs::read(r.dir.join("extra.bin")).unwrap(), [0, 5, 255, 8]);
+    assert_eq!(fs::read(r.dir.join("tracked")).unwrap(), b"work\n");
+    r.run(job(Action::StashDrop, 0, ""));
+    assert_eq!(refs(&r.dir).unwrap().stashes[0].stash_label(), "second");
 }

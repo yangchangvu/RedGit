@@ -351,6 +351,9 @@ impl Step {
         {
             return Err("Choose a new ZIP filename to avoid overwriting an existing file.".into());
         }
+        if let Some(guard) = &self.stash_guard {
+            guard.verify(dir, env)?;
+        }
         let mut cmd = git(dir, env);
         if let Some(plan) = &self.plan {
             plan.prepare(dir, env, &mut cmd)?;
@@ -363,6 +366,11 @@ impl Step {
             rebase::resume(dir, env, &mut cmd)?;
         }
         cmd.args(&self.args);
+        let mut patch = self
+            .patch
+            .as_ref()
+            .map(|path| super::stash::Patch::open(dir, path, &mut cmd))
+            .transpose()?;
         if !self.stdin.is_empty() {
             cmd.stdin(Stdio::piped());
         }
@@ -374,7 +382,9 @@ impl Step {
             thread::spawn(move || pipe.write_all(&data))
         });
         let (tx, rx) = mpsc::sync_channel(128);
-        reader(child.stdout.take().unwrap(), tx.clone());
+        if let Some(stdout) = child.stdout.take() {
+            reader(stdout, tx.clone());
+        }
         reader(child.stderr.take().unwrap(), tx);
         let mut output_done = false;
         let mut status = None;
@@ -434,6 +444,9 @@ impl Step {
             } else {
                 log.make_contiguous().join("\n")
             });
+        }
+        if let Some(output) = &mut patch {
+            output.complete = true;
         }
         if let Some(input) = input {
             input

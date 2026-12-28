@@ -34,6 +34,9 @@ fn path_field(ui: &mut Ui, label: &str, text: &mut String, action: Action, focus
         if ui.button("Browse…").clicked() {
             let picker = rfd::FileDialog::new();
             let path = match action {
+                Action::StashPatch => picker
+                    .add_filter("Git patch", &["patch", "diff"])
+                    .save_file(),
                 Action::Archive => picker.add_filter("ZIP", &["zip"]).save_file(),
                 Action::ApplyPatch => picker.pick_file(),
                 _ => picker.pick_folder(),
@@ -793,9 +796,20 @@ impl Dialog {
                 );
                 ui.checkbox(&mut self.flags[0], "Include untracked files");
             }
-            StashApply | StashPop | StashDrop | StashBranch => {
+            StashApply | StashPop | StashDrop | StashBranch | StashRename | StashPatch => {
                 ui.strong(&self.target);
+                if let Some(stash) = &self.stash {
+                    ui.label(&stash.subject);
+                }
                 match op {
+                    StashRename => {
+                        field(ui, "Stash name", &mut self.name, &mut self.focus);
+                        ui.weak("Keeps the same snapshot and moves it to the top of Stashes.");
+                    }
+                    StashPatch => {
+                        path_field(ui, "New patch file", &mut self.name, op, &mut self.focus);
+                        ui.weak("Includes binary and untracked files saved in this stash.");
+                    }
                     StashDrop => warning(ui, "This permanently removes the selected stash."),
                     StashBranch => field(ui, "New branch name", &mut self.name, &mut self.focus),
                     _ => {

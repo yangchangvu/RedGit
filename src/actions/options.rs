@@ -132,6 +132,7 @@ impl Dialog {
     }
     pub fn attach_refs(&mut self, refs: &crate::engine::Refs, default_target: bool) {
         use Action::*;
+        self.attach_stash(refs);
         self.refs = Choices::default();
         self.refs.current = refs.branch.clone();
         self.refs.ahead = refs.ahead;

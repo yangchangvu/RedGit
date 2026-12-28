@@ -266,12 +266,7 @@ impl App {
                     cmds,
                     Cmd::Page(Page::History),
                 );
-                menu_cmd(
-                    ui,
-                    "Stashes                    Ctrl+3",
-                    cmds,
-                    Cmd::Page(Page::Stash),
-                );
+                menu_cmd(ui, "Stashes                    Ctrl+3", cmds, Cmd::Stashes);
                 menu_cmd(ui, "Hidden files", cmds, Cmd::ShowHidden);
                 menu_cmd(ui, "Refresh                     F5", cmds, Cmd::Refresh);
             });
@@ -856,7 +851,6 @@ impl Tab {
         for (i, (label, glyph, page)) in [
             ("Local Changes", "\u{e8f4}", Page::Local),
             ("History", "\u{e8a5}", Page::History),
-            ("Stashes", "\u{e7b8}", Page::Stash),
         ]
         .into_iter()
         .enumerate()
@@ -874,8 +868,7 @@ impl Tab {
             );
             let count = match page {
                 Page::Local => self.changes.len().saturating_sub(self.hidden_count),
-                Page::Stash => self.refs.stashes.len(),
-                Page::History => self.commits.len(),
+                Page::History => self.commit_count,
             };
             if count > 0 {
                 let s = count.to_string();
@@ -888,7 +881,7 @@ impl Tab {
                 cmds.push(Cmd::Page(page))
             }
         }
-        let entry = box_at(left + 4., top + 122., w - 8., 25.);
+        let entry = box_at(left + 4., top + 95., w - 8., 25.);
         ui.put(
             entry,
             TextEdit::singleline(&mut self.sidebar_filter)
@@ -896,9 +889,10 @@ impl Tab {
                 .desired_width(entry.width())
                 .margin(Margin::symmetric(7, 4)),
         );
-        let list = box_at(left, top + 155., w, r.height() - 159.);
+        let list = box_at(left, top + 128., w, r.height() - 132.);
         let filter = self.sidebar_filter.to_lowercase();
         let mut branch = None;
+        let mut stash = None;
         surface(ui, list, p.soft, "refs", |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -914,6 +908,23 @@ impl Tab {
                     .into_iter()
                     .enumerate()
                     {
+                        if i == 3 {
+                            stash = super::stashes::sidebar(
+                                ui,
+                                &self.refs.stashes,
+                                &mut self.stashes_closed,
+                                &mut self.reveal_stash,
+                                if self.page == Page::History {
+                                    &self.sha
+                                } else {
+                                    ""
+                                },
+                                &filter,
+                                cfg.compact,
+                                p,
+                                cmds,
+                            );
+                        }
                         let (a, _) = ui.allocate_exact_size(
                             vec2(ui.available_width(), if cfg.compact { 25. } else { 31. }),
                             Sense::hover(),
@@ -1082,7 +1093,9 @@ impl Tab {
                     }
                 });
         });
-        if let Some(name) = branch {
+        if let Some(sha) = stash {
+            self.jump_stash(pool, sha);
+        } else if let Some(name) = branch {
             self.all_refs = false;
             self.branch_filter = name;
             self.path_filter.clear();
@@ -1119,7 +1132,7 @@ mod toolbar_badge_tests {
         refs.upstream = "origin/feature/badges".into();
         refs.behind = 3;
         refs.ahead = 2;
-        refs.stashes.push("stash@{0}: wip".into());
+        refs.stashes.push(Commit::default());
         assert_eq!(toolbar_badge(1, &refs), None);
         assert_eq!(
             toolbar_badge(2, &refs).map(|(b, _)| b),

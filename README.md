@@ -4,6 +4,13 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Stashes và Fetch (v0.2.15)
+
+- Mở **Stashes** dưới **Tags** ở thanh bên trái. Chọn một dòng để chuyển sang **History**, cuộn tới nhãn `stash@{n}` và xem file đã lưu. Nếu commit gốc nằm ngoài phạm vi đang xem, stash được chọn có một dòng riêng ở đầu danh sách.
+- **Ctrl+3** tới stash mới nhất. Nếu chưa có stash, phím này mở hộp thoại tạo stash. Ô **Filter** tìm theo tên, nhánh, mã SHA hoặc số stash.
+- Chuột phải trên stash ở thanh bên hoặc đồ thị để **Apply**, **Rename**, **Save as Patch**, **Pop**, **Branch from stash** hoặc **Delete**. Phím **Delete** mở hộp thoại xác nhận. Đổi tên giữ nguyên nội dung và đưa stash lên đầu danh sách. Đổi tên stash trên cùng cần Git có hỗ trợ `git reflog write`.
+- Kiểm tra upstream tự động chạy im lặng. Rê chuột lên **Fetch** để xem trạng thái. Khi bấm Fetch thủ công, tiến trình vẫn hiện ở giữa thanh công cụ.
+
 ## Menu và chuyển động (v0.2.14)
 
 - Bấm File, View, Repository, Window hoặc Help để mở menu, rồi rê ngang để đổi mục mà không cần bấm lần nữa. Esc đóng menu. Khi không có menu nào đang mở, rê chuột không bật menu.
@@ -15,7 +22,7 @@
 **History** mặc định hiển thị các commit có thể đến được từ HEAD và nhánh upstream đang theo dõi. Nhánh cục bộ cũ, tag cũ hoặc nhánh remote đã ngừng theo dõi có thể còn trên máy sau khi máy chủ viết lại lịch sử. Chúng không tự động thêm các dòng lịch sử riêng vào chế độ này. Khi detached, ứng dụng hiển thị thêm lịch sử nhánh local gợi ý quay lại nếu có.
 
 - Bấm bộ chọn cạnh kính lúp để chuyển giữa **Current + upstream**, **HEAD only** và **All refs**. Chọn một nhánh hoặc tag ở thanh bên để chỉ xem lịch sử của nó. Số cạnh History là số commit đã nạp theo bộ lọc và giới hạn hiện tại.
-- **All refs** gồm nhánh local, nhánh theo dõi remote và tag trên máy. Các ref khôi phục nội bộ và stash vẫn được tách riêng. Đổi chế độ xem không xóa dữ liệu và không checkout.
+- **All refs** gồm nhánh local, nhánh theo dõi remote và tag trên máy. Các ref khôi phục nội bộ được ẩn. Mỗi stash hiển thị bên cạnh commit gốc và không tính vào số commit. Đổi chế độ xem không xóa dữ liệu và không checkout.
 - **Preferences** trên thanh tiêu đề mở thẳng trang tùy chọn. Nút **+** nằm sau tab cuối, luôn trong tầm nhìn khi có nhiều tab.
 
 ## Hiển thị và chuyển động (v0.2.12)
@@ -58,7 +65,7 @@ Khi mở lần đầu, chọn **Open repository**, **Clone** hoặc **Initialize
 | Phím | Thao tác |
 | --- | --- |
 | `Ctrl+O` / `Ctrl+L` | Mở repo |
-| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Local Changes, History, Stashes |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Local Changes, History, stash mới nhất |
 | `Ctrl+0` | Nhảy về `HEAD` |
 | `Ctrl+F` / `Ctrl+Shift+F` | Tìm trong vùng hiện tại / tìm commit |
 | `Ctrl+P` | Quick Launch (tìm tab, repo và lệnh) |
