@@ -85,10 +85,6 @@ fn format_badge(n: usize) -> String {
 
 fn toolbar_badge(idx: usize, refs: &Refs) -> Option<(ToolbarBadge, String)> {
     match idx {
-        // Fetch: show subtle dot if remotes exist but no remote tracking branches are fetched yet
-        1 if !refs.remotes.is_empty() && refs.remote_branches.is_empty() => {
-            Some((ToolbarBadge::Dot, "Fetch  ·  Fetch remote branches".into()))
-        }
         // Pull: show exact behind commit count
         2 if refs.behind > 0 => Some((
             ToolbarBadge::Count(refs.behind),
@@ -518,8 +514,6 @@ impl App {
             }
             if idx == 1 && enabled {
                 if self.check.as_ref().is_some_and(|check| check.owner == t.id) {
-                    ui.painter()
-                        .circle_filled(btn.center() + vec2(12., -12.), 3.5, p.blue);
                     resp.on_hover_text("Checking upstream in the background…");
                 } else {
                     resp.on_hover_text(t.fetch_tip(cfg.fetch_minutes));
@@ -1113,10 +1107,7 @@ mod toolbar_badge_tests {
             remotes: vec!["origin".into()],
             ..Default::default()
         };
-        assert_eq!(
-            toolbar_badge(1, &refs).map(|(b, _)| b),
-            Some(ToolbarBadge::Dot)
-        );
+        assert_eq!(toolbar_badge(1, &refs), None);
         assert_eq!(toolbar_badge(2, &refs), None);
         assert_eq!(
             toolbar_badge(3, &refs).map(|(b, _)| b),
