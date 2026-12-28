@@ -26,6 +26,7 @@ mod input;
 mod local;
 mod progress;
 mod resolve;
+mod sidebar;
 mod stashes;
 mod update;
 mod upstream;
@@ -71,7 +72,7 @@ struct Tab {
     panel: Panel,
     go_head: bool,
     sha: String,
-    stashes_closed: bool,
+    collapsed_remotes: BTreeSet<String>,
     reveal_stash: bool,
     history_filter: String,
     branch_filter: String,
@@ -82,7 +83,7 @@ struct Tab {
     detail_filter: String,
     search: bool,
     focus_search: bool,
-    expanded: [bool; 5],
+    expanded: [bool; 6],
     detail_cache: VecDeque<(String, Arc<Detail>)>,
     cache: VecDeque<(File, Preview)>,
     file: Option<File>,
@@ -746,7 +747,7 @@ impl App {
             id: self.serial,
             name: "New tab".into(),
             limit: self.cfg.limit.clamp(100, 100000),
-            expanded: [true, false, false, false, false],
+            expanded: [true, false, false, true, false, false],
             ..Default::default()
         });
         self.active = self.tabs.len() - 1;

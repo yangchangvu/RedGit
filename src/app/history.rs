@@ -621,7 +621,7 @@ impl Tab {
         if let Some(s) = clicked {
             self.select(pool, s);
             if self.selected_stash().is_some() {
-                self.stashes_closed = false;
+                self.show_stashes();
                 self.reveal_stash = true;
             }
             self.hover = None
