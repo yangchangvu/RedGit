@@ -79,7 +79,7 @@ pub(super) fn badge(ui: &Ui, x: f32, y: f32, right: f32, key: &str, p: Palette) 
         .size()
         .x
         + 29.;
-    if x + width > right - 10. {
+    if x + width > right - 55. {
         return x;
     }
     let chip = box_at(x, y + 2., width, 20.);

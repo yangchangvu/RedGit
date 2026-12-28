@@ -305,8 +305,12 @@ impl Tab {
             }
             let h = box_at(left, top, right - left, 24.);
             if title != "Graph & subject" || h.width() > 374. {
+                let mut center = h.center();
+                if title == "Graph & subject" {
+                    center.x = center.x.max(h.left() + 246.);
+                }
                 ui.painter()
-                    .text(h.center(), Align2::CENTER_CENTER, title, bold(12.), p.muted);
+                    .text(center, Align2::CENTER_CENTER, title, bold(12.), p.muted);
             }
             if left != r.left() {
                 ui.painter()
@@ -535,7 +539,14 @@ impl Tab {
                         .refs
                         .split(", ")
                         .any(|s| s == "HEAD" || s.starts_with("HEAD -> "));
-                    let mut start = super::graph::draw(&paint, &self.commits, i, row, head, p);
+                    let mut start = super::graph::draw(
+                        &paint,
+                        &self.commits,
+                        i,
+                        row.with_max_x(author),
+                        head,
+                        p,
+                    );
                     if c.is_stash() {
                         start = super::stashes::badge(ui, start, y, author, &c.refs, p);
                     } else if !c.refs.is_empty() {
