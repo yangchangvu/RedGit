@@ -55,13 +55,22 @@ END
         ),
     )
     .unwrap();
-    if Command::new(rc)
-        .args(["/nologo", "/c", "65001", "/fo"])
-        .arg(&res)
-        .arg(&script)
-        .status()
-        .is_ok_and(|s| s.success())
-    {
+    let gnu = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
+    let compiled = if gnu {
+        Command::new("windres")
+            .args(["-O", "coff", "-i"])
+            .arg(&script)
+            .arg("-o")
+            .arg(&res)
+            .status()
+    } else {
+        Command::new(rc)
+            .args(["/nologo", "/c", "65001", "/fo"])
+            .arg(&res)
+            .arg(&script)
+            .status()
+    };
+    if compiled.is_ok_and(|s| s.success()) {
         println!("cargo:rustc-link-arg-bin=RedGit={}", res.display());
     } else {
         println!("cargo:warning=No Windows resource compiler, building without Explorer icon.")
