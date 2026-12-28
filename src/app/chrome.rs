@@ -399,6 +399,128 @@ impl App {
         let tool = box_at(x + 5., y + 33., r.width() - 10., 48.);
         ui.painter().rect_filled(tool, 9, p.soft);
 
+        if !t.ready && !t.busy() {
+            self.toolbar_buttons.fill(Rect::NOTHING);
+            self.progress_rect = Rect::NOTHING;
+            super::manager::toolbar(ui, tool, p, cmds, &mut self.dialog_anchor);
+        } else {
+            self.repository_tools(ui, r, tool);
+        }
+        let cmds = &mut self.cmds;
+        let tabbar = box_at(x + 10., y + 84., r.width() - 55., 26.);
+        let tab_width = ((tabbar.width() - 3. * self.tabs.len() as f32)
+            / self.tabs.len().max(1) as f32)
+            .clamp(129., 250.);
+        let plus_x = (tabbar.left() + self.tabs.len() as f32 * (tab_width + 3.) + 2.)
+            .min(tabbar.right() + 4.);
+        surface(ui, tabbar, Color32::TRANSPARENT, "tabs", |ui| {
+            ScrollArea::horizontal()
+                .auto_shrink([false, false])
+                .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(3., 0.);
+                        let w = tab_width;
+                        for (i, tab) in self.tabs.iter().enumerate() {
+                            let (rect, _) = ui.allocate_exact_size(vec2(w, 24.), Sense::hover());
+                            let body = box_at(rect.left(), rect.top(), w - 23., 24.);
+                            let resp = hit(ui, body, ("tab", tab.id), p, false);
+                            if i == self.active {
+                                ui.painter().rect_filled(rect, 7, p.bg);
+                                let key = ui.id().with("tab_scroll");
+                                if ui.data_mut(|d| d.get_temp::<usize>(key)) != Some(tab.id) {
+                                    ui.scroll_to_rect(rect, None);
+                                    ui.data_mut(|d| d.insert_temp(key, tab.id));
+                                }
+                            }
+                            let mut name_area = body.shrink2(vec2(6., 0.));
+                            if tab.busy() {
+                                let compact = w < 194.;
+                                let status = tab.activity.tab_status(ui.ctx(), compact);
+                                let g = ui.painter().layout_no_wrap(status, bold(11.), p.blue);
+                                let pill = box_at(
+                                    body.right() - g.size().x - 12.,
+                                    rect.top() + 3.,
+                                    g.size().x + 10.,
+                                    18.,
+                                );
+                                ui.painter().rect_filled(pill, 5, p.select);
+                                ui.painter()
+                                    .galley(pill.center() - g.size() / 2., g, p.blue);
+                                name_area.max.x = pill.left() - 5.;
+                            }
+                            let mark = if !tab.errors.is_empty() {
+                                "!  "
+                            } else if !tab.changes.is_empty() {
+                                "●  "
+                            } else {
+                                ""
+                            };
+                            let color = if tab.errors.is_empty() { p.text } else { p.red };
+                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                format!("{mark}{}", tab.name),
+                                FontId::proportional(12.5),
+                                color,
+                            );
+                            job.wrap.max_width = name_area.width().max(1.);
+                            job.wrap.max_rows = 1;
+                            job.wrap.break_anywhere = true;
+                            let galley = ui.painter().layout_job(job);
+                            ui.painter()
+                                .with_clip_rect(ui.clip_rect().intersect(name_area))
+                                .galley(name_area.center() - galley.size() / 2., galley, color);
+                            if resp.clicked() {
+                                cmds.push(Cmd::Activate(i))
+                            }
+                            if resp.middle_clicked()
+                                || glyph_button(
+                                    ui,
+                                    box_at(rect.right() - 22., rect.top() + 2., 20., 20.),
+                                    &format!("close_{}", tab.id),
+                                    "\u{e711}",
+                                    "Close tab",
+                                    p,
+                                )
+                            {
+                                cmds.push(Cmd::Close(i))
+                            }
+                            resp.on_hover_text(tab.root.to_string_lossy());
+                        }
+                    });
+                });
+        });
+        let plus = box_at(plus_x, tabbar.top(), 26., 24.);
+        let new_tab = ui
+            .interact(plus, ui.id().with("new_tab"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let hot = new_tab.hovered() || new_tab.has_focus();
+        let bg = if new_tab.is_pointer_button_down_on() {
+            p.select
+        } else if hot {
+            p.bg
+        } else {
+            p.soft
+        };
+        ui.painter().rect_filled(plus, 5, bg);
+        let c = plus.center();
+        let pen = Stroke::new(1.5_f32, if hot { p.blue } else { p.muted });
+        ui.painter()
+            .line_segment([c - vec2(5., 0.), c + vec2(5., 0.)], pen);
+        ui.painter()
+            .line_segment([c - vec2(0., 5.), c + vec2(0., 5.)], pen);
+        if new_tab
+            .on_hover_text("Repository Manager   Ctrl+T")
+            .clicked()
+        {
+            cmds.push(Cmd::New)
+        }
+    }
+    fn repository_tools(&mut self, ui: &mut Ui, r: Rect, tool: Rect) {
+        let p = self.palette;
+        let cfg = &self.cfg;
+        let t = &self.tabs[self.active];
+        let cmds = &mut self.cmds;
+        let (x, y, end) = (r.left(), r.top(), r.right());
         let narrow = r.width() < 1100.;
         let mut xx = x + 9.;
         let name = t
@@ -589,232 +711,6 @@ impl App {
         if !t.busy() {
             t.activity.completed(ui, dock, p, t.id);
         }
-        let tabbar = box_at(x + 10., y + 84., r.width() - 55., 26.);
-        let tab_width = ((tabbar.width() - 3. * self.tabs.len() as f32)
-            / self.tabs.len().max(1) as f32)
-            .clamp(129., 250.);
-        let plus_x = (tabbar.left() + self.tabs.len() as f32 * (tab_width + 3.) + 2.)
-            .min(tabbar.right() + 4.);
-        surface(ui, tabbar, Color32::TRANSPARENT, "tabs", |ui| {
-            ScrollArea::horizontal()
-                .auto_shrink([false, false])
-                .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(3., 0.);
-                        let w = tab_width;
-                        for (i, tab) in self.tabs.iter().enumerate() {
-                            let (rect, _) = ui.allocate_exact_size(vec2(w, 24.), Sense::hover());
-                            let body = box_at(rect.left(), rect.top(), w - 23., 24.);
-                            let resp = hit(ui, body, ("tab", tab.id), p, false);
-                            if i == self.active {
-                                ui.painter().rect_filled(rect, 7, p.bg);
-                                let key = ui.id().with("tab_scroll");
-                                if ui.data_mut(|d| d.get_temp::<usize>(key)) != Some(tab.id) {
-                                    ui.scroll_to_rect(rect, None);
-                                    ui.data_mut(|d| d.insert_temp(key, tab.id));
-                                }
-                            }
-                            let mut name_area = body.shrink2(vec2(6., 0.));
-                            if tab.busy() {
-                                let compact = w < 194.;
-                                let status = tab.activity.tab_status(ui.ctx(), compact);
-                                let g = ui.painter().layout_no_wrap(status, bold(11.), p.blue);
-                                let pill = box_at(
-                                    body.right() - g.size().x - 12.,
-                                    rect.top() + 3.,
-                                    g.size().x + 10.,
-                                    18.,
-                                );
-                                ui.painter().rect_filled(pill, 5, p.select);
-                                ui.painter()
-                                    .galley(pill.center() - g.size() / 2., g, p.blue);
-                                name_area.max.x = pill.left() - 5.;
-                            }
-                            let mark = if !tab.errors.is_empty() {
-                                "!  "
-                            } else if !tab.changes.is_empty() {
-                                "●  "
-                            } else {
-                                ""
-                            };
-                            let color = if tab.errors.is_empty() { p.text } else { p.red };
-                            let mut job = egui::text::LayoutJob::simple_singleline(
-                                format!("{mark}{}", tab.name),
-                                FontId::proportional(12.5),
-                                color,
-                            );
-                            job.wrap.max_width = name_area.width().max(1.);
-                            job.wrap.max_rows = 1;
-                            job.wrap.break_anywhere = true;
-                            let galley = ui.painter().layout_job(job);
-                            ui.painter()
-                                .with_clip_rect(ui.clip_rect().intersect(name_area))
-                                .galley(name_area.center() - galley.size() / 2., galley, color);
-                            if resp.clicked() {
-                                cmds.push(Cmd::Activate(i))
-                            }
-                            if resp.middle_clicked()
-                                || glyph_button(
-                                    ui,
-                                    box_at(rect.right() - 22., rect.top() + 2., 20., 20.),
-                                    &format!("close_{}", tab.id),
-                                    "\u{e711}",
-                                    "Close tab",
-                                    p,
-                                )
-                            {
-                                cmds.push(Cmd::Close(i))
-                            }
-                            resp.on_hover_text(tab.root.to_string_lossy());
-                        }
-                    });
-                });
-        });
-        let plus = box_at(plus_x, tabbar.top(), 26., 24.);
-        let new_tab = ui
-            .interact(plus, ui.id().with("new_tab"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        let hot = new_tab.hovered() || new_tab.has_focus();
-        let bg = if new_tab.is_pointer_button_down_on() {
-            p.select
-        } else if hot {
-            p.bg
-        } else {
-            p.soft
-        };
-        ui.painter().rect_filled(plus, 7, bg);
-        let c = plus.center();
-        let pen = Stroke::new(1.5_f32, if hot { p.blue } else { p.muted });
-        ui.painter()
-            .line_segment([c - vec2(5., 0.), c + vec2(5., 0.)], pen);
-        ui.painter()
-            .line_segment([c - vec2(0., 5.), c + vec2(0., 5.)], pen);
-        if new_tab.on_hover_text("New tab   Ctrl+T").clicked() {
-            cmds.push(Cmd::New)
-        }
-    }
-    pub(super) fn welcome(&mut self, ui: &mut Ui, r: Rect) {
-        let p = self.palette;
-        let rect = box_at(
-            r.center().x - 322.,
-            r.top() + (r.height() * 0.14).min(78.),
-            644.,
-            r.height() * 0.82,
-        );
-        // Keep the keyboard ring, border and hover expansion inside the parent.
-        // The layout stays aligned with the title, but painting gets a gutter.
-        let clip = ui.clip_rect().intersect(r);
-        surface(ui, rect, p.bg, "welcome", |ui| {
-            ui.set_clip_rect(rect.expand(6.).intersect(clip));
-            ui.horizontal(|ui| {
-                icon(ui, ui.cursor().min + vec2(18., 21.), "\u{e8ad}", 27., p.red);
-                ui.add_space(39.);
-                ui.label(RichText::new("RedGit").size(30.).strong());
-            });
-            ui.add_space(9.);
-            ui.label(
-                RichText::new("Open a repository or drop a working folder here.")
-                    .color(p.muted)
-                    .size(15.),
-            );
-            ui.add_space(17.);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.;
-                for (label, cmd, w, tip) in [
-                    (
-                        "Open repository",
-                        Cmd::Open,
-                        154.,
-                        "Open a local Git checkout  ·  Ctrl+O",
-                    ),
-                    (
-                        "Clone…",
-                        Cmd::Action(Action::Clone, "".into()),
-                        111.,
-                        "Clone a URL into a new folder",
-                    ),
-                    (
-                        "Initialize…",
-                        Cmd::Action(Action::Init, "".into()),
-                        119.,
-                        "Start a Git repository in a folder",
-                    ),
-                    (
-                        "Import from Fork",
-                        Cmd::ImportFork,
-                        151.,
-                        "Add local repositories to Recent",
-                    ),
-                ] {
-                    let primary = matches!(cmd, Cmd::Open);
-                    let (bg, ink, border) = if primary {
-                        let accent = rgb(0x1565be);
-                        (accent, Color32::WHITE, accent)
-                    } else {
-                        (p.soft, p.text, p.line)
-                    };
-                    let btn = Button::new(RichText::new(label).font(bold(13.)).color(ink))
-                        .min_size(vec2(w, 35.))
-                        .corner_radius(6)
-                        .stroke(Stroke::new(1_f32, border))
-                        .fill(bg);
-                    let response = ui.add(btn).on_hover_text(tip);
-                    if response.hovered() || response.has_focus() {
-                        ui.painter().rect_stroke(
-                            response.rect.expand(2.),
-                            8,
-                            (1.5, p.blue.gamma_multiply(0.65)),
-                            StrokeKind::Outside,
-                        );
-                    }
-                    if response.clicked() {
-                        if matches!(cmd, Cmd::Action(..)) {
-                            self.dialog_anchor = response.rect;
-                        }
-                        self.cmds.push(cmd)
-                    }
-                }
-            });
-            ui.add_space(22.);
-            if !self.cfg.recent.is_empty() {
-                ui.label(RichText::new("Recent repositories").size(15.).strong());
-                ui.separator();
-                ScrollArea::vertical().show(ui, |ui| {
-                    for path in &self.cfg.recent {
-                        let (row, res) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::click());
-                        if res.hovered() {
-                            ui.painter().rect_filled(row, 4, p.hover);
-                        }
-                        icon(
-                            ui,
-                            row.left_center() + vec2(15., 0.),
-                            "\u{e8b7}",
-                            14.,
-                            p.muted,
-                        );
-                        clipped(
-                            ui,
-                            box_at(row.left() + 32., row.top(), 176., 32.),
-                            &repo_name(path),
-                            p.text,
-                            true,
-                        );
-                        clipped(
-                            ui,
-                            box_at(row.left() + 210., row.top(), row.width() - 218., 32.),
-                            &path.to_string_lossy(),
-                            p.muted,
-                            false,
-                        );
-                        if res.clicked() {
-                            self.cmds.push(Cmd::Path(path.clone()))
-                        }
-                    }
-                });
-            }
-        });
     }
 }
 

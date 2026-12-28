@@ -24,6 +24,7 @@ mod graph;
 mod history;
 mod input;
 mod local;
+mod manager;
 mod progress;
 mod resolve;
 mod sidebar;
@@ -592,6 +593,7 @@ enum Popup {
     Stats,
 }
 pub(crate) struct App {
+    manager: manager::Manager,
     check: Option<upstream::Check>,
     updater: update::Updater,
     resolver: Option<resolve::Resolver>,
@@ -669,6 +671,7 @@ impl App {
             check: None,
             updater: update::Updater::default(),
             resolver: None,
+            manager: manager::Manager::default(),
             pool: Pool::new(ctx.clone()),
             workspace,
             tabs: vec![],
@@ -709,6 +712,13 @@ impl App {
                 &parent,
                 "https://github.com/yangchangvu/RedGit.git",
             ));
+        } else if app
+            .preview
+            .as_ref()
+            .is_some_and(|(_, mode, _)| mode == "welcome")
+        {
+            app.cfg.recent = paths;
+            app.blank();
         } else if paths.is_empty() && app.cfg.restore {
             app.restore_workspace()
         } else {
@@ -745,7 +755,7 @@ impl App {
         self.serial += 1;
         self.tabs.push(Tab {
             id: self.serial,
-            name: "New tab".into(),
+            name: "Repositories".into(),
             limit: self.cfg.limit.clamp(100, 100000),
             expanded: [true, false, false, true, false, false],
             ..Default::default()
@@ -753,7 +763,11 @@ impl App {
         self.active = self.tabs.len() - 1;
     }
     fn open(&mut self, p: PathBuf) {
-        if let Some(i) = self.tabs.iter().position(|t| t.root == p && !t.failed) {
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| manager::same_path(&t.root, &p) && !t.failed)
+        {
             self.active = i;
             return;
         }
@@ -969,7 +983,13 @@ impl App {
                 && let Some(path) = self.workspace_queue.pop_front()
             {
                 let old = self.active;
-                self.open(path);
+                // A background restore must not consume the manager while a user is searching.
+                if !self.tabs.iter().any(|t| manager::same_path(&path, &t.root)) {
+                    if !self.tabs[old].ready {
+                        self.blank();
+                    }
+                    self.open(path);
+                }
                 self.active = old.min(self.tabs.len() - 1);
             }
             ctx.request_repaint_after(Duration::from_millis(180));
@@ -1070,8 +1090,8 @@ impl App {
             area.min.y += 37.;
         }
         if !self.tabs[self.active].ready {
-            surface(ui, area, p.bg, "start", |ui| {
-                if self.tabs[self.active].pending[0] {
+            if self.tabs[self.active].pending[0] {
+                surface(ui, area, p.bg, "start", |ui| {
                     text(
                         ui,
                         area.center(),
@@ -1080,12 +1100,13 @@ impl App {
                         14.,
                         p.muted,
                     );
-                } else {
-                    self.welcome(ui, area)
-                }
-            });
+                });
+            } else {
+                self.manager_ui(ui, area);
+            }
             return;
         }
+        self.manager.active = None;
         let tab = &mut self.tabs[self.active];
         if tab.refs.branch == "HEAD" && tab.op.is_empty() {
             let row = box_at(area.left(), area.top(), area.width(), 34.);

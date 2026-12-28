@@ -307,7 +307,7 @@ impl App {
             }
             let t = &mut self.tabs[self.active];
             match cmd {
-                Cmd::New => self.blank(),
+                Cmd::New => self.new_manager(),
                 Cmd::Open => {
                     if let Some(path) = rfd::FileDialog::new()
                         .set_title("Open Git repository")
@@ -319,6 +319,7 @@ impl App {
                 Cmd::Path(path) => self.open(path),
                 Cmd::ImportFork => match self.cfg.import_fork() {
                     Ok(count) => {
+                        self.manager.refresh = true;
                         self.toast(format!("Added {count} repositories from Fork to Recent."))
                     }
                     Err(e) => self.toast(e),
@@ -464,6 +465,8 @@ impl App {
                     } else if t.failed && !t.root.as_os_str().is_empty() {
                         t.failed = false;
                         t.read(&self.pool, Read::Open);
+                    } else {
+                        self.manager.refresh = true;
                     }
                 }
             }
@@ -472,7 +475,7 @@ impl App {
     }
 }
 
-fn launch(action: &Cmd, root: &Path) -> Result<(), String> {
+pub(super) fn launch(action: &Cmd, root: &Path) -> Result<(), String> {
     use std::env;
     #[cfg(windows)]
     let mut command = {

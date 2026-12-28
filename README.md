@@ -4,6 +4,15 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Quản lý repo và lịch sử (v0.2.16)
+
+- Bấm **+** hoặc **Ctrl+T** để mở Repository Manager. Lọc theo tên hoặc đường dẫn, dùng **↑ / ↓** để chọn, **Enter** hoặc nhấn đúp để mở. Nếu repo đã mở, RedGit chuyển đến tab đó. **Ctrl+F** đưa con trỏ về ô tìm kiếm, **Esc** xóa bộ lọc.
+- Chọn **Recent** để xem repo gần đây, **Pinned** để xem repo đã ghim, **Open** để xem các tab đang mở và **On disk** để xem những repo tìm thấy trên máy. Chuột phải vào một dòng để ghim, sao chép đường dẫn hoặc bỏ khỏi Recent. Bỏ khỏi Recent vẫn giữ nguyên thư mục trên máy.
+- Chọn **All locations** để lọc theo thư mục. **Scan folder…** thêm một nơi tìm kiếm. Bấm dấu × cạnh thư mục đã thêm để bỏ khỏi danh sách quét. **F5** cập nhật danh sách và thông tin repo.
+- Quét tự động giới hạn trong các thư mục dự án phổ biến, Desktop, Documents và vùng lân cận của repo gần đây. RedGit bỏ qua liên kết thư mục, thư mục phụ thuộc và dừng khi gặp một repo. Mỗi lần quét xét tối đa 6.000 thư mục. Chọn thư mục nhỏ hơn để tìm sâu hơn.
+- Chọn repo để xem nhánh, thay đổi, lịch sử, tag và README trước khi mở. **Statistics** thống kê tác giả trong tối đa 100 commit gần nhất. Nhấn vào một dòng commit để sao chép SHA.
+- Trong History, các đường nhánh bo cong và chừa khoảng trống cho nhãn cùng nội dung. Thanh bên hiển thị nhánh hiện tại trước, nhóm các nhánh remote theo tên remote và hiện nút **+** khi rê chuột vào tiêu đề nhóm.
+
 ## Stashes và Fetch (v0.2.15)
 
 - Mở **Stashes** dưới **Tags** ở thanh bên trái. Chọn một dòng để chuyển sang **History**, cuộn tới nhãn `stash@{n}` và xem file đã lưu. Nếu commit gốc nằm ngoài phạm vi đang xem, stash được chọn có một dòng riêng ở đầu danh sách.

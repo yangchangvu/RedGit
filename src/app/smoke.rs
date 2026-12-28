@@ -347,7 +347,7 @@ fn push_from_toolbar_to_progress_uses_local_remote() {
 }
 
 #[test]
-fn welcome_button_has_room_for_the_hover_border() {
+fn manager_toolbar_action_fits_at_minimum_and_normal_widths() {
     for (w, h) in [(900., 540.), (1280., 720.)] {
         let ctx = Context::default();
         crate::style::fonts(&ctx);
@@ -369,14 +369,14 @@ fn welcome_button_has_room_for_the_hover_border() {
             .iter()
             .find_map(|shape| {
                 if let Shape::Text(t) = &shape.shape
-                    && t.galley.text() == "Open repository"
+                    && t.galley.text() == "Open folder…"
                 {
                     Some(t.pos + t.galley.size() / 2.)
                 } else {
                     None
                 }
             })
-            .expect("Welcome screen");
+            .expect("Open folder action");
         let mut hover = input();
         hover.events.push(Event::PointerMoved(center));
         let hovered = paint(&mut app, hover);
@@ -386,15 +386,15 @@ fn welcome_button_has_room_for_the_hover_border() {
             .find_map(|s| {
                 if let Shape::Rect(rect) = &s.shape
                     && rect.rect.contains(center)
-                    && (rect.rect.width() - 158.).abs() < 1.
-                    && rect.stroke.width > 1.
+                    && (rect.rect.width() - 133.).abs() < 1.
+                    && rect.fill == rgb(0x105cad)
                 {
                     Some((s.clip_rect, rect.rect.expand(1.5)))
                 } else {
                     None
                 }
             })
-            .expect("Hover outline");
+            .expect("Open folder hover state");
         assert!(
             edge.0.contains_rect(edge.1),
             "clip {:?} cuts {:?}",
@@ -746,4 +746,52 @@ fn sidebar_stash_click_reveals_commit_and_survives_renumbering() {
     assert!(app.tabs[0].commits.iter().all(|c| c.sha != original));
     drop(app);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plus_opens_one_searchable_manager_and_enter_reuses_open_tabs() {
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![], None);
+    let root = std::env::temp_dir().join("redgit-ui-manager");
+    app.cfg.recent = vec![
+        root.join("Orchid"),
+        root.join("Harbor"),
+        root.join("Asset Browser"),
+    ];
+    let t = &mut app.tabs[0];
+    t.ready = true;
+    t.name = "Harbor".into();
+    t.root = root.join("Harbor");
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, 277., 96.);
+    assert_eq!(app.tabs.len(), 2);
+    assert_eq!(app.active, 1);
+    frame(&mut app, &ctx, vec![]);
+    frame(&mut app, &ctx, vec![Event::Text("harbor".into())]);
+    assert_eq!(app.manager.search, "harbor");
+    assert_eq!(app.manager.selected.as_ref(), Some(&root.join("Harbor")));
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    frame(&mut app, &ctx, vec![key(Key::Enter)]);
+    assert_eq!(app.active, 0);
+    assert_eq!(app.tabs.len(), 2);
+    app.cmds.push(Cmd::New);
+    app.dispatch(&ctx);
+    assert_eq!(app.active, 1);
+    assert_eq!(app.tabs.len(), 2);
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.manager.search.is_empty());
+    frame(&mut app, &ctx, vec![key(Key::ArrowDown)]);
+    assert_eq!(
+        app.manager.selected.as_ref(),
+        Some(&root.join("Asset Browser"))
+    );
+    frame(&mut app, &ctx, vec![key(Key::ArrowUp)]);
+    assert_eq!(app.manager.selected.as_ref(), Some(&root.join("Harbor")));
 }
