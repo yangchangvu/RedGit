@@ -97,7 +97,7 @@ pub fn place_stashes(rows: &mut Vec<Commit>, stashes: &[Commit], selected: &str)
                 let mut node = entry.clone();
                 node.lane = lane;
                 node.lanes = lane + 1;
-                node.color = row.color + 1;
+                node.color = row.color;
                 node.edges.push((lane, row.lane, row.color));
                 node.edges.extend_from_slice(&carry);
                 merged.push(node);

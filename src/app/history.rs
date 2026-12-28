@@ -8,11 +8,6 @@ pub(super) fn action_menu(ui: &mut Ui, cmds: &mut Vec<Cmd>, items: &[Action], ta
         }
     }
 }
-fn lane_color(i: usize) -> Color32 {
-    rgb([
-        0xeb9400, 0x398be1, 0x8c59c8, 0x15a07a, 0xda496b, 0x5b91ae, 0xc69432,
-    ][i % 7])
-}
 // Fixed-height items wrap as units, with the type aligned to one row
 // instead of relying on different link, label and monospace widget baselines.
 fn metadata_row(ui: &mut Ui, parents: &[String], refs: &str, p: Palette) -> Option<String> {
@@ -535,43 +530,12 @@ impl Tab {
                         );
                     });
                     let cy = y + 12.;
-                    let x = |col: usize| block.left() + 10. + col.min(12) as f32 * 12.;
                     let paint = ui.painter().with_clip_rect(ui.clip_rect().intersect(row));
-                    let line = |from: usize, to: usize, color: usize, sy: f32| {
-                        let a = pos2(x(from), sy);
-                        let b = pos2(x(to), sy + 24.);
-                        let col = lane_color(color);
-                        paint.line_segment([a, pos2(a.x, sy + 4.)], Stroke::new(1.6_f32, col));
-                        paint.line_segment(
-                            [pos2(a.x, sy + 4.), pos2(b.x, sy + 20.)],
-                            Stroke::new(1.6_f32, col),
-                        );
-                        paint.line_segment([pos2(b.x, sy + 20.), b], Stroke::new(1.6_f32, col));
-                    };
-                    if i > 0 {
-                        for &(a, b, k) in &self.commits[i - 1].edges {
-                            line(a, b, k, cy - 24.)
-                        }
-                    }
-                    for &(a, b, k) in &c.edges {
-                        line(a, b, k, cy)
-                    }
                     let head = c
                         .refs
                         .split(", ")
                         .any(|s| s == "HEAD" || s.starts_with("HEAD -> "));
-                    let node = pos2(x(c.lane), cy);
-                    paint.circle(
-                        node,
-                        3.6,
-                        if head || c.parents.len() > 1 {
-                            lane_color(c.color)
-                        } else {
-                            p.bg
-                        },
-                        Stroke::new(1.7_f32, lane_color(c.color)),
-                    );
-                    let mut start = x(c.lanes.max(c.lane + 1) - 1) + 11.;
+                    let mut start = super::graph::draw(&paint, &self.commits, i, row, head, p);
                     if c.is_stash() {
                         start = super::stashes::badge(ui, start, y, author, &c.refs, p);
                     } else if !c.refs.is_empty() {

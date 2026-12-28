@@ -20,6 +20,7 @@ use std::{
 mod chrome;
 mod compose;
 mod files;
+mod graph;
 mod history;
 mod input;
 mod local;
