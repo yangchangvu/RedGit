@@ -352,6 +352,7 @@ fn log(
     Ok(commits)
 }
 
+pub mod overview;
 mod stashes;
 pub use stashes::place_stashes;
 

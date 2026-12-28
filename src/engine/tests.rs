@@ -347,3 +347,47 @@ fn stashes_join_their_base_without_extra_index_lanes_or_duplicates() {
     place_stashes(&mut rows, &[], "");
     assert_eq!(rows, original);
 }
+
+#[test]
+fn overview_reads_local_checkout_without_exposing_remote_urls() {
+    let fixture = sandbox();
+    let root = &fixture.0;
+    let before = overview::overview(root).unwrap();
+    assert_eq!(before.total, Some(0));
+    assert_eq!(before.branch, "main");
+    assert!(before.recent.is_empty());
+    fs::write(root.join("README.md"), "Hello from the checkout").unwrap();
+    git(root, &["add", "README.md"]);
+    git(root, &["commit", "-m", "First local revision"]);
+    git(root, &["tag", "v1"]);
+    git(root, &["branch", "feature/inspector"]);
+    git(
+        root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/demo.git",
+        ],
+    );
+    let info = overview::overview(root).unwrap();
+    assert_eq!(info.total, Some(1));
+    assert_eq!(info.remotes, ["origin"]);
+    assert_eq!(info.recent[0].subject, "First local revision");
+    assert_eq!(info.tags[0].name, "v1");
+    assert_eq!(info.branches.len(), 2);
+    assert_eq!(info.readme, "Hello from the checkout");
+    assert_eq!(overview::change_count(root), Some(0));
+    fs::write(root.join("README.md"), vec![b'x'; 100_000]).unwrap();
+    assert!(overview::overview(root).unwrap().readme.len() < 33000);
+    assert_eq!(overview::change_count(root), Some(1));
+    fs::create_dir(root.join("nested")).unwrap();
+    assert!(overview::overview(&root.join("nested")).is_err());
+    git(root, &["switch", "--detach", "HEAD"]);
+    assert!(
+        overview::overview(root)
+            .unwrap()
+            .branch
+            .starts_with("Detached")
+    );
+}
