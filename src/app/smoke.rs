@@ -1049,6 +1049,60 @@ fn app_theme_controls_edit_fields_overlays_and_history_on_an_opposite_system_the
 }
 
 #[test]
+fn switching_repos_keeps_the_view_and_not_the_draft() {
+    let ctx = Context::default();
+    let mut app = App::start(&ctx, vec![], None);
+    assert!(app.cfg.keep_repo_view);
+    for name in ["Alpha", "Beta"] {
+        if app.tabs[app.active].ready {
+            app.blank();
+        }
+        let tab = &mut app.tabs[app.active];
+        tab.root = std::env::temp_dir().join(name);
+        tab.ready = true;
+        tab.message = format!("Draft in {name}");
+        tab.description = format!("Notes from {name}");
+        tab.history_filter = name.into();
+    }
+    let switch = |app: &mut App, i| {
+        app.cmds.push(Cmd::Activate(i));
+        app.dispatch(&ctx);
+        assert_eq!(app.active, i);
+    };
+    app.tabs[1].page = Page::Local;
+    switch(&mut app, 0);
+    assert!(app.tabs[0].page == Page::Local);
+    assert_eq!(
+        app.tabs[0].commit_text(),
+        "Draft in Alpha\n\nNotes from Alpha"
+    );
+    app.tabs[0].page = Page::History;
+    app.tabs[0].panel = Panel::Changes;
+    switch(&mut app, 1);
+    assert!(app.tabs[1].page == Page::History && app.tabs[1].panel == Panel::Changes);
+    app.tabs[1].panel = Panel::Tree;
+    let alpha = app.tabs[0].root.clone();
+    app.open(alpha.clone());
+    assert!(app.tabs[0].panel == Panel::Tree);
+    assert_eq!(app.tabs[0].history_filter, "Alpha");
+    assert_eq!(
+        app.tabs[1].commit_text(),
+        "Draft in Beta\n\nNotes from Beta"
+    );
+    // A picker in between must preserve the chosen panel too.
+    app.tabs[0].panel = Panel::Commit;
+    app.new_manager();
+    app.open(app.tabs[1].root.clone());
+    assert!(app.tabs[1].panel == Panel::Commit);
+    app.cfg.keep_repo_view = false;
+    app.tabs[1].page = Page::Local;
+    switch(&mut app, 0);
+    assert!(app.tabs[0].page == Page::History && app.tabs[0].panel == Panel::Commit);
+    switch(&mut app, 1);
+    assert!(app.tabs[1].page == Page::Local);
+}
+
+#[test]
 fn quick_launch_recovers_from_a_short_cached_popup() {
     let ctx = Context::default();
     crate::style::fonts(&ctx);

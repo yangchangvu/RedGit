@@ -76,6 +76,7 @@ pub struct Config {
     pub limit: usize,
     pub tree: bool,
     pub restore: bool,
+    pub keep_repo_view: bool,
     pub watch: bool,
     pub fetch_minutes: u64,
 }
@@ -102,12 +103,13 @@ impl Default for Config {
             manager_width: 320.,
             history: 0.546,
             file_width: 310.,
-            commit_h: 134.,
+            commit_h: 164.,
             stage_ratio: 0.52,
             detail_width: 255.,
             limit: 20000,
             tree: true,
             restore: true,
+            keep_repo_view: true,
             watch: true,
             fetch_minutes: 5,
         }
@@ -310,6 +312,18 @@ mod tests {
             (217., 355., 265., 156.)
         );
         assert_eq!((c.history, c.stage_ratio), (0.6, 0.75));
+    }
+    #[test]
+    fn existing_profiles_keep_the_view_by_default_and_can_opt_out() {
+        let mut cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(cfg.keep_repo_view);
+        cfg.keep_repo_view = false;
+        let saved = serde_json::to_string(&cfg).unwrap();
+        assert!(
+            !serde_json::from_str::<Config>(&saved)
+                .unwrap()
+                .keep_repo_view
+        );
     }
     #[test]
     fn rejects_tokens_and_invalid_fields() {

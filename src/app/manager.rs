@@ -240,7 +240,7 @@ impl App {
             .iter()
             .position(|t| t.root.as_os_str().is_empty() && !t.ready && !t.pending[0] && !t.busy())
         {
-            self.active = i;
+            self.activate_tab(i);
         } else {
             self.blank();
         }

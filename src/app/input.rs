@@ -176,6 +176,7 @@ impl App {
             self.toast("Wait for Git to finish or stop the running operation.");
             return;
         }
+        let was_active = index == self.active;
         let removed = self.tabs.remove(index);
         self.pool.forget(removed.id);
         if removed.ready {
@@ -191,6 +192,9 @@ impl App {
                 self.active -= 1;
             }
             self.active = self.active.min(self.tabs.len() - 1);
+            if was_active && self.cfg.keep_repo_view && removed.ready {
+                self.tabs[self.active].follow_view(&self.pool, removed.page, removed.panel);
+            }
         }
     }
 
@@ -324,11 +328,7 @@ impl App {
                     }
                     Err(e) => self.toast(e),
                 },
-                Cmd::Activate(i) => {
-                    if i < self.tabs.len() {
-                        self.active = i;
-                    }
-                }
+                Cmd::Activate(i) => self.activate_tab(i),
                 Cmd::Close(i) => self.close_repo_tab(i),
                 Cmd::Restore => {
                     if let Some(p) = self.closed.pop() {

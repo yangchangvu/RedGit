@@ -205,6 +205,8 @@ impl App {
                 });
                 ui.separator();
                 ui.strong("Repositories");
+                ui.checkbox(&mut cfg.keep_repo_view, "Keep the same view when switching repositories")
+                    .on_hover_text("Keep Local Changes or History and the selected Commit, Changes or File Tree tab. Each repository keeps its own draft and selection.");
                 ui.checkbox(&mut cfg.restore,"Reopen the last workspace on startup");
                 ui.checkbox(&mut cfg.watch,"Refresh when files change");
                 ui.horizontal(|ui|{

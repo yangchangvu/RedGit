@@ -282,6 +282,19 @@ impl Tab {
             self.show_file(pool, File::new(self.diff_mode(), self.revision(), c));
         }
     }
+    // Carry only the navigation state across tabs. Drafts, revisions, filters and
+    // files belong to the destination repository. Avoid reloading an identical view.
+    fn follow_view(&mut self, pool: &Pool, page: Page, panel: Panel) {
+        let panel_changed = self.panel != panel;
+        self.panel = panel;
+        if !self.ready {
+            self.page = page;
+        } else if self.page != page {
+            self.switch(pool, page);
+        } else if page == Page::History && panel_changed {
+            self.load_panel(pool);
+        }
+    }
     fn switch(&mut self, pool: &Pool, page: Page) {
         if self.page == page {
             return;
@@ -767,6 +780,18 @@ impl App {
         }
         app
     }
+    fn activate_tab(&mut self, index: usize) {
+        if index == self.active || index >= self.tabs.len() {
+            return;
+        }
+        if self.cfg.keep_repo_view
+            && let Some(source) = self.tabs.get(self.active)
+        {
+            let (page, panel) = (source.page, source.panel);
+            self.tabs[index].follow_view(&self.pool, page, panel);
+        }
+        self.active = index;
+    }
     fn blank(&mut self) {
         self.serial += 1;
         self.tabs.push(Tab {
@@ -776,7 +801,7 @@ impl App {
             expanded: [true, false, false, true, false, false],
             ..Default::default()
         });
-        self.active = self.tabs.len() - 1;
+        self.activate_tab(self.tabs.len() - 1);
     }
     fn open(&mut self, p: PathBuf) {
         if let Some(i) = self
@@ -784,7 +809,7 @@ impl App {
             .iter()
             .position(|t| manager::same_path(&t.root, &p) && !t.failed)
         {
-            self.active = i;
+            self.activate_tab(i);
             return;
         }
         if self
