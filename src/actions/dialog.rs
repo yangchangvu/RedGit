@@ -150,8 +150,14 @@ fn smooth(t: f32) -> f32 {
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
-fn veil(t: f32) -> Color32 {
-    Color32::from_black_alpha((52. * t).round() as u8)
+fn veil(dark: bool, t: f32) -> Color32 {
+    let t = t.clamp(0., 1.);
+    if dark {
+        // A cool slate layer lifts dark panels and mutes text behind the dialog.
+        Color32::from_rgba_unmultiplied(78, 89, 106, (148. * t).round() as u8)
+    } else {
+        Color32::from_black_alpha((52. * t).round() as u8)
+    }
 }
 
 // A small bend keeps lateral toolbar launches light. Scale the lift with
@@ -279,9 +285,10 @@ impl Exit {
             .departure(self.card, dock, self.submitted, elapsed, t);
         let screen = ctx.content_rect();
         let layer = LayerId::new(Order::Foreground, exit_id());
+        let scrim = veil(ctx.style().visuals.dark_mode, pose.scrim);
         ctx.graphics_mut(|layers| {
             let list = layers.entry(layer);
-            list.add(screen, Shape::rect_filled(screen, 0, veil(pose.scrim)));
+            list.add(screen, Shape::rect_filled(screen, 0, scrim));
             for mut part in self.shapes.iter().cloned() {
                 pose.transform(self.card, &mut part);
                 list.add(part.clip_rect.intersect(screen), part.shape);
@@ -1012,9 +1019,18 @@ fn modal_style(ui: &mut Ui) {
     ui.visuals_mut().widgets.hovered.corner_radius = 5.into();
 }
 fn modal_frame(ctx: &Context) -> egui::Frame {
-    egui::Frame::popup(&ctx.style())
-        .inner_margin(20)
-        .corner_radius(5)
+    let style = ctx.style();
+    let mut frame = egui::Frame::popup(&style).inner_margin(20).corner_radius(5);
+    if style.visuals.dark_mode {
+        frame.shadow = egui::epaint::Shadow {
+            offset: [0, 7],
+            blur: 26,
+            spread: 1,
+            color: Color32::from_black_alpha(110),
+        };
+        frame.stroke = Stroke::new(1_f32, Color32::from_rgb(88, 101, 122));
+    }
+    frame
 }
 #[allow(clippy::too_many_arguments)]
 fn paint_modal(
@@ -1034,7 +1050,10 @@ fn paint_modal(
     let painter = ctx.layer_painter(layer);
     let screen = ctx.content_rect();
     let pose = Pose::opening(card, anchor, t);
-    painter.set(scrim, Shape::rect_filled(screen, 0, veil(pose.scrim)));
+    painter.set(
+        scrim,
+        Shape::rect_filled(screen, 0, veil(ctx.style().visuals.dark_mode, pose.scrim)),
+    );
     if motion && (closed || t < 1.) {
         let exit = ctx.graphics_mut(|layers| {
             let list = layers.entry(layer);
@@ -1161,6 +1180,26 @@ impl Dialog {
 mod motion_tests {
     use super::*;
     use egui::{Event, FullOutput, Key, Modifiers, RawInput, pos2};
+
+    #[test]
+    fn modal_backdrop_preserves_light_theme_and_lifts_dark_theme() {
+        assert_eq!(veil(false, 1.), Color32::from_black_alpha(52));
+        assert_eq!(veil(true, 0.), Color32::TRANSPARENT);
+        let dark = veil(true, 1.);
+        assert!(dark.r() > 0 && dark.b() > dark.r());
+        assert!(dark.a() > veil(false, 1.).a() && dark.a() < 180);
+        let ctx = Context::default();
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            ctx.set_theme(theme);
+            let frame = modal_frame(&ctx);
+            assert_eq!(frame.fill, ctx.style().visuals.window_fill());
+            if theme == egui::Theme::Dark {
+                assert!(frame.shadow.blur >= 20);
+            } else {
+                assert_eq!(frame.shadow, ctx.style().visuals.popup_shadow);
+            }
+        }
+    }
 
     fn dock() -> Rect {
         Rect::from_center_size(pos2(136., 54.), vec2(60., 44.))
