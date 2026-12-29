@@ -78,7 +78,17 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.17 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.19 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          ### Thay đổi từ v0.2.17
+
+          - **Quick Launch (Ctrl+P)** chia riêng repo và lệnh. Tìm theo tên, đường dẫn hoặc phím tắt. Dùng `@` để tìm repo, `>` để tìm lệnh hoặc **Tab** để chuyển nhóm. Mở một repo có sẵn sẽ chuyển tới đúng tab.
+          - **Giao diện sáng và tối** đồng bộ màu ô tìm kiếm, hộp thoại, khung commit và phần so sánh mã, kể cả khi Windows dùng theme khác.
+          - **History** hiển thị số commit đã nạp ở đầu bảng. Bấm biểu tượng nhánh cạnh kính lúp để chọn phạm vi lịch sử.
+          - **Fetch nền** hiện tiến trình trong ô tên repo, kèm nhánh đích và phần trăm khi Git cung cấp. Sau khi hoàn tất, ô này trở về tên nhánh. Chỉnh tần suất trong **Preferences → Check upstream**.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.17 ]]; then
             cat >> "$notes" <<'CHANGES'
           - Nút **Đóng (×)** rộng hơn, chiếm trọn chiều cao thanh tiêu đề và sát góc trên bên phải. Bấm nhanh ở mép cửa sổ không còn kích hoạt kéo giãn. Để đổi kích thước theo đường chéo, kéo cạnh phải ngay dưới nút Đóng.
           - **Repository Manager** mở bằng dấu **+** hoặc **Ctrl+T**. Tìm và ghim repo, lọc theo thư mục, quét các dự án trên máy và xem trước lịch sử, nhánh, tag, thống kê và README.
