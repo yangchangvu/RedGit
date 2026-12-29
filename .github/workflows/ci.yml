@@ -78,7 +78,16 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.21 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.22 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          ### Thay đổi từ v0.2.21
+
+          - **Unstaged**, **Staged** và **Diff** có thanh cuộn riêng theo kiểu History. Khi nội dung vượt khung, bạn vẫn thấy vị trí cuộn ngay cả khi chuột ở ngoài vùng đó.
+          - Sidebar, Quick Launch, Repository Manager, cây file và danh sách trong hộp thoại dùng cùng kiểu thanh cuộn trên cả giao diện sáng và tối.
+          - Khi xem file trong **File Tree** hoặc **Blame**, thanh cuộn ngang giữ nguyên phạm vi khi bạn cuộn qua các dòng ngắn.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.21 ]]; then
             cat >> "$notes" <<'CHANGES'
           ### Thay đổi từ v0.2.20
 
