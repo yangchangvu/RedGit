@@ -78,7 +78,17 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.19 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.20 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          ### Thay đổi từ v0.2.19
+
+          - **Chuyển repo** giữ nguyên Local Changes hoặc History và tab Commit, Changes hoặc File Tree. Bản nháp và nội dung của từng repo vẫn tách riêng. Tùy chọn **Keep the same view when switching repositories** bật mặc định trong Preferences → Repositories.
+          - **Thông tin commit** có tiêu đề lớn hơn, tự xuống dòng và tách rõ mô tả, tác giả, thời gian cùng commit cha.
+          - **Soạn commit** dành tối thiểu 2,5 dòng cho Description, kể cả khi kéo thu nhỏ hoặc dùng kích thước đã lưu từ bản cũ.
+          - **Quick Launch** khắc phục lỗi co chiều cao khi mở lại, căn tên repo và đường dẫn thành hai cột.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.19 ]]; then
             cat >> "$notes" <<'CHANGES'
           ### Thay đổi từ v0.2.17
 
