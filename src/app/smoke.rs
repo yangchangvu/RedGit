@@ -1047,3 +1047,34 @@ fn app_theme_controls_edit_fields_overlays_and_history_on_an_opposite_system_the
         assert!(!labels.contains(&"Current + upstream"));
     }
 }
+
+#[test]
+fn quick_launch_recovers_from_a_short_cached_popup() {
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![], None);
+    app.cfg.recent = (0..16)
+        .map(|n| std::env::temp_dir().join(format!("sample-{n}")))
+        .collect();
+    app.tabs[0].ready = true;
+    app.focus_query = true;
+    for h in [540., 720., 540.] {
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(box_at(0., 0., 900., h)),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    // Simulate a remembered height that left ~64 px for results.
+                    let mut child =
+                        ui.new_child(UiBuilder::new().max_rect(box_at(0., 0., 584., 106.)));
+                    app.quick_window(&mut child);
+                    assert!(child.min_rect().height() >= 440.);
+                    assert!(child.min_rect().height() <= h - 32.);
+                });
+            },
+        );
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text()=="Commands" && s.clip_rect.contains(t.pos))));
+    }
+}

@@ -2,7 +2,12 @@
 //! working trees or requests repository details just to populate the list.
 use super::*;
 
-const ROW: f32 = 28.;
+const ROW: f32 = 30.;
+
+fn list_height(viewport: f32) -> f32 {
+    // Always reserve whole rows, independently of the modal's cached size.
+    ((viewport - 96.) / ROW).floor().clamp(4., 14.) * ROW
+}
 const PREVIEW: usize = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -223,19 +228,15 @@ fn draw_repo(ui: &Ui, r: Rect, entry: &Entry, active: bool, p: Palette) {
         ("\u{e8ad}", p.muted)
     };
     icon(ui, r.left_center() + vec2(17., 0.), glyph, 13., ink);
-    let name = clipped(
+    let column = r.left() + (r.width() * 0.44).round();
+    clipped(
         ui,
-        box_at(r.left() + 33., r.top(), r.width() * 0.46, r.height()),
+        box_at(r.left() + 33., r.top(), column - r.left() - 46., r.height()),
         &entry.name,
         p.text,
         true,
     );
-    let path = box_at(
-        name.right() + 11.,
-        r.top(),
-        r.right() - name.right() - 20.,
-        r.height(),
-    );
+    let path = box_at(column, r.top(), r.right() - column - 12., r.height());
     if path.width() > 50. {
         let folder = view::short_folder(&entry.folder, path.width());
         let mut job =
@@ -329,6 +330,9 @@ impl App {
         );
         edit.request_focus();
         let escape = Rect::from_center_size(bar.right_center() - vec2(19., 0.), vec2(37., 25.));
+        ui.painter().rect_filled(escape, 4, p.soft);
+        ui.painter()
+            .rect_stroke(escape, 4, (1., p.line), StrokeKind::Inside);
         let close = hit(ui, escape, "quick-close", p, false).on_hover_text("Close Quick Launch");
         text(
             ui,
@@ -364,20 +368,19 @@ impl App {
         }
         let mut chosen = enter.then_some(selected);
         let mut switch = None;
-        let height = ((ui.ctx().content_rect().height() - 118.) / ROW)
-            .floor()
-            .clamp(4., 14.)
-            * ROW;
+        let height = list_height(ui.ctx().content_rect().height());
         ui.spacing_mut().item_spacing.y = 0.;
         ui.spacing_mut().scroll.bar_width = 5.;
         ui.spacing_mut().scroll.floating_allocated_width = 6.;
         let mut scroll = ScrollArea::vertical()
             .id_salt("quick-options")
+            .min_scrolled_height(height)
             .max_height(height)
             .auto_shrink([false, false]);
         if reposition {
-            scroll =
-                scroll.vertical_scroll_offset(((selected as f32 * ROW) - height * 0.4).max(0.));
+            scroll = scroll.vertical_scroll_offset(
+                (selected as f32 - (height / ROW * 0.4).floor()).max(0.) * ROW,
+            );
         }
         if rows.is_empty() {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
@@ -407,7 +410,7 @@ impl App {
                 for index in range {
                     let (area, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-                    let r = area.shrink2(vec2(0., 0.5));
+                    let r = area.shrink2(vec2(0., 1.));
                     if let Row::Heading(group, count) = rows[index] {
                         let resp = hit(ui, r, ("quick-section", group.title()), p, false);
                         let right = if only.is_some() {
