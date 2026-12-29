@@ -26,10 +26,14 @@ fn metadata_row(ui: &mut Ui, parents: &[String], refs: &str, p: Palette) -> Opti
             };
             let mut job = egui::text::LayoutJob::simple_singleline(
                 value.into(),
-                FontId::proportional(12.),
+                if link {
+                    FontId::monospace(12.5)
+                } else {
+                    FontId::proportional(12.)
+                },
                 color,
             );
-            let pad = if chip { 7. } else { 0. };
+            let pad = if chip || link { 7. } else { 0. };
             job.wrap.max_width = (max_width - pad * 2.).clamp(1., 222.);
             job.wrap.max_rows = 1;
             job.wrap.break_anywhere = true;
@@ -38,9 +42,12 @@ fn metadata_row(ui: &mut Ui, parents: &[String], refs: &str, p: Palette) -> Opti
                 vec2(g.size().x.ceil() + 2. * pad, 22.),
                 if link { Sense::click() } else { Sense::hover() },
             );
-            if chip {
-                ui.painter()
-                    .rect_filled(r.shrink2(vec2(0., 1.)), 5, p.select);
+            if chip || link {
+                ui.painter().rect_filled(
+                    r.shrink2(vec2(0., 1.)),
+                    4,
+                    if link { p.soft } else { p.select },
+                );
             }
             if link && resp.hovered() {
                 ui.painter()
@@ -80,6 +87,114 @@ fn metadata_row(ui: &mut Ui, parents: &[String], refs: &str, p: Palette) -> Opti
         }
     });
     jump
+}
+
+// Keep the author and timestamp in different columns. Use a third line when
+// the details are docked in a narrow pane, rather than covering the email.
+fn commit_person(ui: &mut Ui, role: &str, name: &str, email: &str, date: &str, p: Palette) {
+    let narrow = ui.available_width() < 340.;
+    let (row, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), if narrow { 59. } else { 42. }),
+        Sense::click(),
+    );
+    let name_left = row.left() + 44.;
+    avatar(
+        ui,
+        pos2(row.left() + 17., row.top() + 20.),
+        name,
+        email,
+        16.,
+    );
+    let stamp = if role.is_empty() {
+        date.to_owned()
+    } else {
+        format!("{role}  ·  {date}")
+    };
+    let mut name_right = row.right();
+    if narrow {
+        clipped(
+            ui,
+            box_at(name_left, row.top() + 39., row.right() - name_left, 19.),
+            &stamp,
+            p.muted,
+            false,
+        );
+    } else {
+        let right = pos2(row.right() - 4., row.top() + 11.);
+        let clock = ui.painter().text(
+            right,
+            Align2::RIGHT_CENTER,
+            &stamp,
+            FontId::proportional(11.5),
+            p.muted,
+        );
+        name_right = clock.left() - 12.;
+    }
+    clipped(
+        ui,
+        box_at(name_left, row.top(), name_right - name_left, 21.),
+        name,
+        p.text,
+        true,
+    );
+    clipped(
+        ui,
+        box_at(
+            name_left,
+            row.top() + 20.,
+            row.right() - name_left - 4.,
+            19.,
+        ),
+        email,
+        p.muted,
+        false,
+    );
+    if !email.is_empty()
+        && response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(format!("{name}\n{email}\n{stamp}\nClick to copy email"))
+            .clicked()
+    {
+        ui.ctx().copy_text(email.into());
+    }
+}
+
+fn commit_heading(ui: &mut Ui, subject: &str, body: &str, p: Palette) {
+    let subject = if subject.trim().is_empty() {
+        "Untitled commit"
+    } else {
+        subject
+    };
+    let width = ui.available_width();
+    let title = ui.add(
+        Label::new(
+            RichText::new(subject)
+                .font(bold(if width < 340. { 16.5 } else { 18.5 }))
+                .color(p.text),
+        )
+        .wrap()
+        .selectable(true),
+    );
+    if !body.trim().is_empty() {
+        ui.add_space(4.);
+        ui.add(
+            Label::new(
+                RichText::new(body.trim())
+                    .font(FontId::proportional(13.))
+                    .color(p.muted),
+            )
+            .wrap()
+            .selectable(true),
+        );
+    }
+    ui.add_space(8.);
+    let line = ui.cursor().top();
+    ui.painter().hline(
+        title.rect.left()..=title.rect.left() + width,
+        line,
+        (1., p.line),
+    );
+    ui.add_space(7.);
 }
 
 impl Tab {
@@ -697,10 +812,10 @@ impl Tab {
             area.width()
         };
         let meta = box_at(
-            area.left() + 15.,
+            area.left() + 18.,
             area.top() + 6.,
-            left - 30.,
-            area.height() - 10.,
+            left - 36.,
+            area.height() - 12.,
         );
         let refs = self
             .commits
@@ -719,85 +834,34 @@ impl Tab {
                 .id_salt(rev)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.add_space(5.);
-                    let (title, body) = d.message.split_once('\n').unwrap_or((&d.message, ""));
-                    let title = stash_title.unwrap_or(title);
-                    ui.add(
-                        Label::new(RichText::new(title).font(bold(15.)).color(p.text))
-                            .wrap()
-                            .selectable(true),
-                    );
-                    if !body.trim().is_empty() {
-                        ui.add_space(3.);
-                        ui.add(
-                            Label::new(RichText::new(body.trim()).color(p.muted))
-                                .wrap()
-                                .selectable(true),
-                        );
-                    }
                     ui.add_space(7.);
-                    let person = |ui: &mut Ui, role: &str, name: &str, email: &str, date: &str| {
-                        let (row, _) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 41.), Sense::hover());
-                        avatar(ui, row.left_center() + vec2(17., 0.), name, email, 16.);
-                        let x = row.left() + 43.;
-                        let top = row.top() + 10.;
-                        let label = ui.painter().text(
-                            pos2(x, top),
-                            Align2::LEFT_CENTER,
-                            role,
-                            FontId::proportional(13.),
-                            p.muted,
-                        );
-                        let start = label.right() + 8.;
-                        clipped(
-                            ui,
-                            box_at(start, row.top(), row.right() - start - 4., 20.),
-                            name,
-                            p.text,
-                            true,
-                        );
-                        let info = if email.is_empty() {
-                            date.to_string()
-                        } else {
-                            format!("{email}   ·   {date}")
-                        };
-                        let second = box_at(x, row.top() + 20., row.right() - x, 19.);
-                        ui.painter()
-                            .with_clip_rect(ui.clip_rect().intersect(second))
-                            .text(
-                                second.left_center(),
-                                Align2::LEFT_CENTER,
-                                &info,
-                                FontId::proportional(12.),
-                                p.muted,
-                            );
-                        if ui
-                            .interact(row, ui.id().with(role), Sense::click())
-                            .on_hover_text(format!("{name}\n{info}\nClick to copy email"))
-                            .clicked()
-                            && !email.is_empty()
-                        {
-                            ui.ctx().copy_text(email.into())
-                        }
-                    };
-                    if !d.email.is_empty() {
-                        person(ui, "Author", &d.author, &d.email, &d.date);
-                    }
-                    if !d.committer.is_empty()
+                    let (title, body) = d.message.split_once('\n').unwrap_or((&d.message, ""));
+                    commit_heading(ui, stash_title.unwrap_or(title), body, p);
+                    let separate = !d.committer.is_empty()
                         && (d.committer != d.author
                             || d.committer_email != d.email
-                            || d.committed != d.date)
-                    {
-                        person(
+                            || d.committed != d.date);
+                    if !d.email.is_empty() {
+                        commit_person(
+                            ui,
+                            if separate { "Author" } else { "" },
+                            &d.author,
+                            &d.email,
+                            &d.date,
+                            p,
+                        );
+                    }
+                    if separate {
+                        commit_person(
                             ui,
                             "Committer",
                             &d.committer,
                             &d.committer_email,
                             &d.committed,
+                            p,
                         );
                     }
-                    ui.add_space(5.);
+                    ui.add_space(4.);
                     if let Some(parent) = metadata_row(ui, &d.parents, refs, p) {
                         jump = Some(parent);
                     }
@@ -830,7 +894,7 @@ impl Tab {
                     pane.min + vec2(14., 17.),
                     Align2::LEFT_CENTER,
                     format!("Changed files   {n}"),
-                    bold(12.5),
+                    bold(13.),
                     p.text,
                 );
                 let view = box_at(pane.right() - 101., pane.top() + 5., 90., 23.);
@@ -1036,6 +1100,61 @@ mod checkout_tests {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    #[test]
+    fn commit_title_wraps_above_description_and_identity() {
+        let ctx = Context::default();
+        crate::style::fonts(&ctx);
+        let title =
+            "Fix interrupted exports when switching between the timeline and the asset inspector";
+        let description = "Preserve local edits while rebuilding the preview.";
+        for width in [250., 460., 840.] {
+            let output = ctx.run(
+                RawInput {
+                    screen_rect: Some(box_at(0., 0., width, 450.)),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        let p = Palette::new(false);
+                        commit_heading(ui, title, description, p);
+                        commit_person(
+                            ui,
+                            "Author",
+                            "Minh Vo",
+                            "demo@example.invalid",
+                            "2026/12/29 10:00",
+                            p,
+                        );
+                    });
+                },
+            );
+            let label = |s: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| {
+                        if let Shape::Text(t) = &shape.shape
+                            && t.galley.text() == s
+                        {
+                            Some((
+                                t.galley.rect.translate(t.pos.to_vec2()),
+                                t.galley.job.sections[0].format.font_id.size,
+                            ))
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| panic!("Missing {s}"))
+            };
+            let (heading, size) = label(title);
+            let (body, small) = label(description);
+            let (person, _) = label("Minh Vo");
+            assert!(size > small + 3.);
+            assert!(heading.bottom() < body.top() && body.bottom() < person.top());
+            assert!(heading.right() <= width + 1. && body.right() <= width + 1.);
+        }
+    }
 
     #[test]
     fn metadata_shares_a_baseline_and_wraps_whole_badges() {

@@ -687,7 +687,14 @@ impl Tab {
     ) {
         let w = cfg.file_width.clamp(213., (r.width() - 295.).max(213.));
         let (x, y) = (r.left(), r.top());
-        let h = cfg.commit_h.clamp(124., (r.height() - 150.).max(124.));
+        let min_height = super::compose::minimum_height(ui);
+        let h = cfg
+            .commit_h
+            .clamp(min_height, (r.height() - 150.).max(min_height));
+        // Normalize old saved heights so the drag handle starts where it is drawn.
+        if cfg.commit_h < min_height {
+            cfg.commit_h = min_height;
+        }
         split(
             ui,
             box_at(x + w, y, 6., r.height()),
@@ -707,7 +714,7 @@ impl Tab {
             "msg_size",
             false,
             &mut cfg.commit_h,
-            124.,
+            min_height,
             r.height() - 150.,
             -1.,
             p,

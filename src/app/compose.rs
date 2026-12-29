@@ -1,5 +1,18 @@
 use super::*;
 
+const TITLE_HEIGHT: f32 = 37.;
+const OUTER_SPACE: f32 = 54.;
+const BODY_INSET: f32 = 4.;
+const BODY_MARGIN: i8 = 2;
+const BODY_FONT: f32 = 13.;
+
+pub(super) fn minimum_height(ui: &Ui) -> f32 {
+    let line = ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(BODY_FONT)));
+    (OUTER_SPACE + TITLE_HEIGHT + 2. * (BODY_INSET + f32::from(BODY_MARGIN)) + 2.5 * line)
+        .ceil()
+        .max(150.)
+}
+
 /// The title and body are kept per tab. Never edit the message passed to a
 /// currently running Git job, or implicitly replace one draft with another.
 impl Tab {
@@ -19,14 +32,14 @@ impl Tab {
                 rect.left() + 10.,
                 rect.top() + 9.,
                 rect.width() - 20.,
-                rect.height() - 54.,
+                rect.height() - OUTER_SPACE,
             );
-            let title = box_at(input.left(), input.top(), input.width(), 35.);
+            let title = box_at(input.left(), input.top(), input.width(), TITLE_HEIGHT);
             let body = box_at(
                 input.left() + 9.,
-                title.bottom() + 3.,
+                title.bottom() + BODY_INSET,
                 input.width() - 17.,
-                input.bottom() - title.bottom() - 6.,
+                input.bottom() - title.bottom() - 2. * BODY_INSET,
             );
             let title_id = ui.make_persistent_id("title");
             let body_id = ui.make_persistent_id("description");
@@ -35,16 +48,16 @@ impl Tab {
                 .ctx()
                 .animate_bool(title_id.with("focus"), focused || self.focus_message);
             let dark = ui.visuals().dark_mode;
-            let field = if dark { rgb(0x1b2028) } else { rgb(0xf8faff) };
-            let stroke = if dark { rgb(0x525f72) } else { rgb(0xbac8db) };
-            let hint = if dark { rgb(0xb4c1d5) } else { rgb(0x536781) };
-            let ink = if dark { rgb(0xdce6f7) } else { rgb(0x354e70) };
-            ui.painter().rect_filled(input, 6, field);
+            let field = if dark { p.input } else { p.soft };
+            let stroke = if dark { rgb(0x465165) } else { rgb(0xc9d5e4) };
+            let hint = p.muted;
+            let ink = if dark { rgb(0xdce6f7) } else { rgb(0x304866) };
+            ui.painter().rect_filled(input, 5, field);
             ui.painter().rect_filled(
                 title,
                 CornerRadius {
-                    nw: 6,
-                    ne: 6,
+                    nw: 5,
+                    ne: 5,
                     sw: 0,
                     se: 0,
                 },
@@ -52,20 +65,12 @@ impl Tab {
             );
             ui.painter()
                 .hline(input.x_range(), title.bottom(), (1., p.line));
-            if emphasis > 0. {
-                ui.painter().rect_stroke(
-                    input.expand(1.5),
-                    7,
-                    (3., p.blue.gamma_multiply(0.12 * emphasis)),
-                    StrokeKind::Inside,
-                );
-            }
             ui.painter().rect_stroke(
                 input,
-                6,
+                5,
                 (
                     if focused { 1.5 } else { 1. },
-                    if focused { p.blue } else { stroke },
+                    stroke.lerp_to_gamma(p.blue, emphasis),
                 ),
                 StrokeKind::Inside,
             );
@@ -111,8 +116,8 @@ impl Tab {
                     .min_size(title_area.size())
                     .vertical_align(Align::Center)
                     .margin(Margin::ZERO)
-                    .hint_text(RichText::new("Commit title").font(bold(14.)).color(ink))
-                    .font(bold(14.))
+                    .hint_text(RichText::new("Commit title").font(bold(15.)).color(ink))
+                    .font(bold(15.))
                     .text_color(p.text),
             );
             if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none())
@@ -140,8 +145,11 @@ impl Tab {
                     "Recommended maximum for a commit title. Longer titles are allowed.",
                 );
             surface(ui, body, Color32::TRANSPARENT, "body_clip", |ui| {
+                ui.spacing_mut().scroll.bar_width = 5.;
                 ScrollArea::vertical()
                     .id_salt("draft_scroll")
+                    .min_scrolled_height(body.height())
+                    .max_height(body.height())
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let w = ui.available_width();
@@ -150,11 +158,11 @@ impl Tab {
                                 .id(body_id)
                                 .interactive(!committing)
                                 .desired_width(w)
-                                .desired_rows(1)
+                                .desired_rows(2)
                                 .min_size(vec2(w, body.height()))
-                                .margin(Margin::symmetric(1, 2))
+                                .margin(Margin::symmetric(1, BODY_MARGIN))
                                 .frame(false)
-                                .font(FontId::proportional(13.))
+                                .font(FontId::proportional(BODY_FONT))
                                 .hint_text(RichText::new("Description (optional)").color(hint)),
                         );
                     });
@@ -241,6 +249,30 @@ impl Tab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn description_reserves_two_and_a_half_lines_at_each_scale() {
+        let ctx = Context::default();
+        crate::style::fonts(&ctx);
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut input = RawInput::default();
+            input
+                .viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let line =
+                        ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(BODY_FONT)));
+                    let space = minimum_height(ui)
+                        - OUTER_SPACE
+                        - TITLE_HEIGHT
+                        - 2. * (BODY_INSET + f32::from(BODY_MARGIN));
+                    assert!(space >= 2.5 * line);
+                });
+            });
+        }
+    }
     #[test]
     fn subject_body_and_vietnamese_paste() {
         let ctx = Context::default();
