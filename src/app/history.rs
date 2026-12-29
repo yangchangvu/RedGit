@@ -8,6 +8,39 @@ pub(super) fn action_menu(ui: &mut Ui, cmds: &mut Vec<Cmd>, items: &[Action], ta
         }
     }
 }
+
+const COMMIT_ROW: f32 = 24.;
+
+// Keep the header aligned with the solid track reserved by the list.
+fn history_scroll_style() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        bar_width: 8.,
+        bar_inner_margin: 2.,
+        bar_outer_margin: 3.,
+        handle_min_length: 34.,
+        ..egui::style::ScrollStyle::solid()
+    }
+}
+
+fn history_scroll(ui: &mut Ui, p: Palette) -> ScrollArea {
+    ui.spacing_mut().scroll = history_scroll_style();
+    let visuals = ui.visuals_mut();
+    visuals.extreme_bg_color = p.gap;
+    visuals.widgets.inactive.bg_fill = p.muted.lerp_to_gamma(p.bg, 0.28);
+    visuals.widgets.hovered.bg_fill = p.muted;
+    visuals.widgets.active.bg_fill = p.blue;
+    for widget in [
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+    ] {
+        widget.corner_radius = 4.into();
+    }
+    ScrollArea::vertical()
+        .scroll_bar_visibility(scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+        .auto_shrink([false, false])
+}
+
 // Fixed-height items wrap as units, with the type aligned to one row
 // instead of relying on different link, label and monospace widget baselines.
 fn metadata_row(ui: &mut Ui, parents: &[String], refs: &str, p: Palette) -> Option<String> {
@@ -399,10 +432,18 @@ impl Tab {
             }
             top += 30.;
         }
-        let wide = r.width() > 630.;
-        let date = if wide { r.right() - 159. } else { r.right() };
+        let body = box_at(r.left(), top + 25., r.width(), r.bottom() - top - 25.);
+        let overflows = self.commits.len() as f32 * COMMIT_ROW > body.height();
+        let right = r.right()
+            - if overflows {
+                history_scroll_style().allocated_width()
+            } else {
+                0.
+            };
+        let wide = right - r.left() > 630.;
+        let date = if wide { right - 159. } else { right };
         let hash = if wide { date - 110. } else { date };
-        let author = if r.width() > 385. {
+        let author = if right - r.left() > 385. {
             hash - if wide {
                 (r.width() * 0.163).clamp(138., 213.)
             } else {
@@ -414,7 +455,7 @@ impl Tab {
         for (left, right, title) in [
             (author, hash, "Author"),
             (hash, date, "SHA"),
-            (date, r.right(), "Commit time"),
+            (date, right, "Commit time"),
         ] {
             if right - left < 5. {
                 continue;
@@ -546,25 +587,24 @@ impl Tab {
             );
             return;
         }
-        let body = box_at(r.left(), top + 1., r.width(), r.bottom() - top - 1.);
         let mut clicked = None;
         let mut hovered = None;
         surface(ui, body, Color32::TRANSPARENT, "graph_rows", |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let mut scroll = ScrollArea::vertical().auto_shrink([false, false]);
+            let mut scroll = history_scroll(ui, p);
             if let Some(i) = self.scroll_to.take() {
-                scroll =
-                    scroll.vertical_scroll_offset((i as f32 * 24. - body.height() * 0.4).max(0.))
+                scroll = scroll
+                    .vertical_scroll_offset((i as f32 * COMMIT_ROW - body.height() * 0.4).max(0.))
             }
-            scroll.show_rows(ui, 24., self.commits.len(), |ui, range| {
+            scroll.show_rows(ui, COMMIT_ROW, self.commits.len(), |ui, range| {
                 let (block, _) = ui.allocate_exact_size(
-                    vec2(ui.available_width(), range.len() as f32 * 24.),
+                    vec2(ui.available_width(), range.len() as f32 * COMMIT_ROW),
                     Sense::hover(),
                 );
                 for (n, i) in range.enumerate() {
                     let c = &self.commits[i];
-                    let y = block.top() + n as f32 * 24.;
-                    let row = box_at(block.left(), y, block.width(), 24.);
+                    let y = block.top() + n as f32 * COMMIT_ROW;
+                    let row = box_at(block.left(), y, block.width(), COMMIT_ROW);
                     let response = ui.interact(row, ui.id().with(i), Sense::click());
                     if response.hovered() {
                         hovered = Some(i)
@@ -830,51 +870,48 @@ impl Tab {
             .find(|s| s.sha == rev)
             .map(|c| c.subject.as_str());
         surface(ui, meta, p.bg, "metadata", |ui| {
-            ScrollArea::vertical()
-                .id_salt(rev)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.add_space(7.);
-                    let (title, body) = d.message.split_once('\n').unwrap_or((&d.message, ""));
-                    commit_heading(ui, stash_title.unwrap_or(title), body, p);
-                    let separate = !d.committer.is_empty()
-                        && (d.committer != d.author
-                            || d.committer_email != d.email
-                            || d.committed != d.date);
-                    if !d.email.is_empty() {
-                        commit_person(
-                            ui,
-                            if separate { "Author" } else { "" },
-                            &d.author,
-                            &d.email,
-                            &d.date,
-                            p,
-                        );
+            history_scroll(ui, p).id_salt(rev).show(ui, |ui| {
+                ui.add_space(7.);
+                let (title, body) = d.message.split_once('\n').unwrap_or((&d.message, ""));
+                commit_heading(ui, stash_title.unwrap_or(title), body, p);
+                let separate = !d.committer.is_empty()
+                    && (d.committer != d.author
+                        || d.committer_email != d.email
+                        || d.committed != d.date);
+                if !d.email.is_empty() {
+                    commit_person(
+                        ui,
+                        if separate { "Author" } else { "" },
+                        &d.author,
+                        &d.email,
+                        &d.date,
+                        p,
+                    );
+                }
+                if separate {
+                    commit_person(
+                        ui,
+                        "Committer",
+                        &d.committer,
+                        &d.committer_email,
+                        &d.committed,
+                        p,
+                    );
+                }
+                ui.add_space(4.);
+                if let Some(parent) = metadata_row(ui, &d.parents, refs, p) {
+                    jump = Some(parent);
+                }
+                if !wide {
+                    ui.add_space(6.);
+                    if ui
+                        .link(format!("View {} changed files  →", d.changes.len()))
+                        .clicked()
+                    {
+                        self.panel = Panel::Changes;
                     }
-                    if separate {
-                        commit_person(
-                            ui,
-                            "Committer",
-                            &d.committer,
-                            &d.committer_email,
-                            &d.committed,
-                            p,
-                        );
-                    }
-                    ui.add_space(4.);
-                    if let Some(parent) = metadata_row(ui, &d.parents, refs, p) {
-                        jump = Some(parent);
-                    }
-                    if !wide {
-                        ui.add_space(6.);
-                        if ui
-                            .link(format!("View {} changed files  →", d.changes.len()))
-                            .clicked()
-                        {
-                            self.panel = Panel::Changes;
-                        }
-                    }
-                });
+                }
+            });
         });
         if !wide && self.panel == Panel::Changes {
             self.load_panel(pool)
@@ -929,10 +966,11 @@ impl Tab {
                 }
                 surface(ui, body, p.soft, "summary_rows", |ui| {
                     ui.spacing_mut().item_spacing.y = 0.;
-                    ScrollArea::vertical()
-                        .id_salt(self.revision())
-                        .auto_shrink([false, false])
-                        .show_rows(ui, 25., n, |ui, range| {
+                    history_scroll(ui, p).id_salt(self.revision()).show_rows(
+                        ui,
+                        25.,
+                        n,
+                        |ui, range| {
                             for i in range {
                                 let c = &d.changes[i];
                                 let (row, _) = ui.allocate_exact_size(
@@ -991,7 +1029,8 @@ impl Tab {
                                     }
                                 });
                             }
-                        });
+                        },
+                    );
                 });
             });
         }
@@ -1100,6 +1139,93 @@ mod checkout_tests {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    #[test]
+    fn history_scrollbar_stays_visible_and_tracks_position_without_hover() {
+        for dark in [false, true] {
+            let ctx = Context::default();
+            crate::style::setup(&ctx, dark, false);
+            let p = Palette::new(dark);
+            let draw = |rows: usize, offset: f32, events: Vec<Event>| {
+                let bounds = box_at(0., 0., 640., 240.);
+                let mut viewport = Rect::NOTHING;
+                let mut actual = 0.;
+                let out = ctx.run(
+                    RawInput {
+                        screen_rect: Some(bounds),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
+                            let mut scroll = history_scroll(ui, p);
+                            if offset >= 0. {
+                                scroll = scroll.vertical_scroll_offset(offset);
+                            }
+                            let result = scroll.show_rows(ui, COMMIT_ROW, rows, |ui, range| {
+                                ui.allocate_exact_size(
+                                    vec2(ui.available_width(), range.len() as f32 * COMMIT_ROW),
+                                    Sense::hover(),
+                                );
+                            });
+                            viewport = result.inner_rect;
+                            actual = result.state.offset.y;
+                        });
+                    },
+                );
+                let handle = out.shapes.iter().find_map(|shape| {
+                    if let Shape::Rect(r) = &shape.shape
+                        && r.fill == p.muted.lerp_to_gamma(p.bg, 0.28)
+                        && r.rect.left() >= viewport.right()
+                    {
+                        Some(r.rect)
+                    } else {
+                        None
+                    }
+                });
+                (handle, actual)
+            };
+            draw(20_000, 0., vec![]);
+            let top = draw(20_000, 0., vec![])
+                .0
+                .expect("visible with the pointer outside");
+            assert!(top.width() >= 8. && top.height() >= 34.);
+            let middle = draw(20_000, 240_000., vec![]).0.unwrap();
+            let end = draw(20_000, 480_000., vec![]).0.unwrap();
+            assert!(top.bottom() < middle.top() && middle.bottom() < end.top());
+            assert!((middle.center().y - 120.).abs() < 1.);
+            let pos = end.center();
+            draw(20_000, -1., vec![Event::PointerMoved(pos)]);
+            draw(
+                20_000,
+                -1.,
+                vec![Event::PointerButton {
+                    pos,
+                    pressed: true,
+                    button: PointerButton::Primary,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+            let target = pos2(pos.x, 120.);
+            let (_, offset) = draw(20_000, -1., vec![Event::PointerMoved(target)]);
+            assert!(
+                (200_000.0..280_000.0).contains(&offset),
+                "drag did not move to the middle: {offset}"
+            );
+            draw(
+                4,
+                0.,
+                vec![Event::PointerButton {
+                    pos: target,
+                    pressed: false,
+                    button: PointerButton::Primary,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+            assert!(draw(4, 0., vec![Event::PointerGone]).0.is_none());
+        }
+    }
 
     #[test]
     fn commit_title_wraps_above_description_and_identity() {
