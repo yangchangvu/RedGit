@@ -319,8 +319,6 @@ impl Manager {
                 return;
             }
             ui.spacing_mut().item_spacing.y = 0.;
-            ui.spacing_mut().scroll.bar_width = 5.0;
-            ui.spacing_mut().scroll.floating_allocated_width = 6.;
             let mut scroll = ScrollArea::vertical().auto_shrink([false, false]);
             if std::mem::take(&mut self.reveal) {
                 scroll = scroll

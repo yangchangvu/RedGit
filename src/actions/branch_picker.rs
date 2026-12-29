@@ -259,7 +259,7 @@ pub(super) fn branch_picker(
     let muted = v.weak_text_color();
     let accent = v.hyperlink_color;
     let line = v.widgets.inactive.bg_stroke.color;
-    paint.rect_filled(rect, 5, v.extreme_bg_color);
+    paint.rect_filled(rect, 5, v.text_edit_bg_color());
     branch_icon(
         ui,
         rect.left_center() + vec2(14., 0.),

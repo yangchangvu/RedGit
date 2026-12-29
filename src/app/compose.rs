@@ -145,7 +145,6 @@ impl Tab {
                     "Recommended maximum for a commit title. Longer titles are allowed.",
                 );
             surface(ui, body, Color32::TRANSPARENT, "body_clip", |ui| {
-                ui.spacing_mut().scroll.bar_width = 5.;
                 ScrollArea::vertical()
                     .id_salt("draft_scroll")
                     .min_scrolled_height(body.height())

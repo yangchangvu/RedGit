@@ -1307,6 +1307,10 @@ impl App {
                 let t = &mut self.tabs[self.active];
                 t.selected.insert(f.path.clone());
                 t.show_file(&self.pool, f);
+                // Capture the loaded diff after its scrollbars have settled.
+                self.preview.as_mut().unwrap().2 = Instant::now();
+                ctx.request_repaint();
+                return;
             } else {
                 ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
                 self.captured = true;

@@ -239,8 +239,6 @@ impl Manager {
             ("preview_body", path, self.section as u8),
             |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
-                ui.spacing_mut().scroll.bar_width = 5.;
-                ui.spacing_mut().scroll.floating_allocated_width = 6.;
                 let scroll = ScrollArea::vertical().auto_shrink([false, false]);
                 match self.section {
                     Section::Overview => {

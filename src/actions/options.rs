@@ -80,7 +80,7 @@ fn segment(ui: &mut Ui, choice: &mut usize, items: &[&str]) -> bool {
             } else if hot {
                 v.widgets.hovered.weak_bg_fill
             } else {
-                v.extreme_bg_color
+                v.window_fill()
             };
             ui.painter().rect(
                 rect,

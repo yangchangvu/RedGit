@@ -11,31 +11,7 @@ pub(super) fn action_menu(ui: &mut Ui, cmds: &mut Vec<Cmd>, items: &[Action], ta
 
 const COMMIT_ROW: f32 = 24.;
 
-// Keep the header aligned with the solid track reserved by the list.
-fn history_scroll_style() -> egui::style::ScrollStyle {
-    egui::style::ScrollStyle {
-        bar_width: 8.,
-        bar_inner_margin: 2.,
-        bar_outer_margin: 3.,
-        handle_min_length: 34.,
-        ..egui::style::ScrollStyle::solid()
-    }
-}
-
-fn history_scroll(ui: &mut Ui, p: Palette) -> ScrollArea {
-    ui.spacing_mut().scroll = history_scroll_style();
-    let visuals = ui.visuals_mut();
-    visuals.extreme_bg_color = p.gap;
-    visuals.widgets.inactive.bg_fill = p.muted.lerp_to_gamma(p.bg, 0.28);
-    visuals.widgets.hovered.bg_fill = p.muted;
-    visuals.widgets.active.bg_fill = p.blue;
-    for widget in [
-        &mut visuals.widgets.inactive,
-        &mut visuals.widgets.hovered,
-        &mut visuals.widgets.active,
-    ] {
-        widget.corner_radius = 4.into();
-    }
+fn history_scroll() -> ScrollArea {
     ScrollArea::vertical()
         .scroll_bar_visibility(scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
         .auto_shrink([false, false])
@@ -436,7 +412,7 @@ impl Tab {
         let overflows = self.commits.len() as f32 * COMMIT_ROW > body.height();
         let right = r.right()
             - if overflows {
-                history_scroll_style().allocated_width()
+                ui.spacing().scroll.allocated_width()
             } else {
                 0.
             };
@@ -591,7 +567,7 @@ impl Tab {
         let mut hovered = None;
         surface(ui, body, Color32::TRANSPARENT, "graph_rows", |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let mut scroll = history_scroll(ui, p);
+            let mut scroll = history_scroll();
             if let Some(i) = self.scroll_to.take() {
                 scroll = scroll
                     .vertical_scroll_offset((i as f32 * COMMIT_ROW - body.height() * 0.4).max(0.))
@@ -870,7 +846,7 @@ impl Tab {
             .find(|s| s.sha == rev)
             .map(|c| c.subject.as_str());
         surface(ui, meta, p.bg, "metadata", |ui| {
-            history_scroll(ui, p).id_salt(rev).show(ui, |ui| {
+            history_scroll().id_salt(rev).show(ui, |ui| {
                 ui.add_space(7.);
                 let (title, body) = d.message.split_once('\n').unwrap_or((&d.message, ""));
                 commit_heading(ui, stash_title.unwrap_or(title), body, p);
@@ -966,7 +942,7 @@ impl Tab {
                 }
                 surface(ui, body, p.soft, "summary_rows", |ui| {
                     ui.spacing_mut().item_spacing.y = 0.;
-                    history_scroll(ui, p).id_salt(self.revision()).show_rows(
+                    history_scroll().id_salt(self.revision()).show_rows(
                         ui,
                         25.,
                         n,
@@ -1159,7 +1135,7 @@ mod layout_tests {
                     |ctx| {
                         CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
                             ui.spacing_mut().item_spacing = Vec2::ZERO;
-                            let mut scroll = history_scroll(ui, p);
+                            let mut scroll = history_scroll();
                             if offset >= 0. {
                                 scroll = scroll.vertical_scroll_offset(offset);
                             }

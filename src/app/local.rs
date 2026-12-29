@@ -104,6 +104,73 @@ mod tree_tests {
     }
 
     #[test]
+    fn local_lists_and_diff_have_separate_scrollbars_only_on_overflow() {
+        for dark in [false, true] {
+            let ctx = Context::default();
+            crate::style::fonts(&ctx);
+            crate::style::setup(&ctx, dark, false);
+            let p = Palette::new(dark);
+            let pool = Pool::new(ctx.clone());
+            let mut cfg = Config::default();
+            let mut tab = Tab {
+                page: Page::Local,
+                changes: (0..80)
+                    .map(|i| item(&format!("file-{i}.gd"), 'M', 'M'))
+                    .collect(),
+                ..Default::default()
+            };
+            tab.rebuild(cfg.tree);
+            let mut diff = redgit::diff::DiffView::default();
+            let patch = format!(
+                "@@ -1 +1,101 @@\n-old\n+{}\n{}",
+                "x".repeat(240),
+                "+new\n".repeat(100)
+            );
+            diff.set("file-0.gd", &patch, "unstaged");
+            tab.view = Some(Preview::Diff(Box::new(diff), patch.len()));
+            let mut draw = |tab: &mut Tab| {
+                let frame = ctx.run(
+                    RawInput {
+                        screen_rect: Some(box_at(0., 0., 1024., 640.)),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                            tab.local(ui, ui.max_rect(), &mut cfg, p, &pool, &mut Vec::new());
+                        });
+                    },
+                );
+                frame
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        Shape::Rect(r) if r.fill == p.muted.lerp_to_gamma(p.bg, 0.28) => {
+                            Some(r.rect)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            draw(&mut tab);
+            let bars = draw(&mut tab);
+            let mut vertical: Vec<_> = bars.iter().filter(|r| r.width() == 8.).collect();
+            vertical.sort_by_key(|r| (r.left() as i32, r.top() as i32));
+            assert_eq!(vertical.len(), 3, "{bars:?}");
+            assert_eq!(vertical[0].left(), vertical[1].left());
+            assert!(vertical[0].bottom() < vertical[1].top());
+            let horizontal = bars.iter().find(|r| r.height() == 8.).unwrap();
+            assert!(horizontal.left() > vertical[1].right());
+            assert!(horizontal.right() < vertical[2].left());
+
+            tab.changes.truncate(1);
+            tab.rebuild(false);
+            tab.view = None;
+            draw(&mut tab);
+            assert!(draw(&mut tab).is_empty());
+        }
+    }
+
+    #[test]
     fn local_folder_click_does_not_toggle_or_stage() {
         let ctx = Context::default();
         crate::style::fonts(&ctx);

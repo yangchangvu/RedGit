@@ -4,6 +4,11 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Thanh cuộn cho danh sách và bản diff (v0.2.22)
+
+- **Unstaged**, **Staged** và **Diff** có thanh cuộn riêng theo kiểu History. Khi nội dung vượt khung, vị trí cuộn luôn hiện cả khi chuột ở ngoài vùng đó.
+- Sidebar, danh sách repo, Quick Launch, cây file và các danh sách trong hộp thoại dùng cùng kiểu thanh cuộn. Khi xem file và Blame, thanh ngang giữ nguyên phạm vi khi cuộn qua các dòng ngắn.
+
 ## Thanh cuộn History và nền hộp thoại (v0.2.21)
 
 - Thanh cuộn hiện ở mép phải khi danh sách commit, thông tin commit hoặc danh sách file dài hơn khung. Tay kéo vẫn nhìn thấy khi rê chuột ra ngoài. Cột thời gian chừa khoảng riêng cho thanh cuộn.

@@ -55,7 +55,7 @@ pub fn setup(ctx: &Context, dark: bool, motion: bool) {
     };
     v.window_fill = p.bg;
     v.panel_fill = p.bg;
-    v.extreme_bg_color = p.bg;
+    v.extreme_bg_color = p.gap;
     v.text_edit_bg_color = Some(p.input);
     v.text_cursor.stroke.color = p.blue;
     v.faint_bg_color = p.soft;
@@ -72,6 +72,18 @@ pub fn setup(ctx: &Context, dark: bool, motion: bool) {
     v.widgets.hovered.bg_stroke = Stroke::new(1_f32, p.blue);
     v.widgets.active.weak_bg_fill = p.select;
     v.widgets.open.weak_bg_fill = p.select;
+    // Solid scrollbars use the foreground stroke as their handle, leaving
+    // button fills and the explicit text and input colors independent.
+    v.widgets.inactive.fg_stroke.color = p.muted.lerp_to_gamma(p.bg, 0.28);
+    v.widgets.hovered.fg_stroke.color = p.muted;
+    v.widgets.active.fg_stroke.color = p.blue;
+    for widget in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+    ] {
+        widget.corner_radius = 4.into();
+    }
     v.window_corner_radius = 5.into();
     v.menu_corner_radius = 5.into();
     ctx.set_visuals(v);
@@ -90,7 +102,15 @@ pub fn setup(ctx: &Context, dark: bool, motion: bool) {
         s.spacing.button_padding = vec2(7., 3.);
         s.spacing.interact_size = vec2(32., 22.);
         s.animation_time = if motion { 0.175 } else { 0. };
-        s.spacing.scroll = style::ScrollStyle::thin();
+        // Use the same non-overlapping lane for both axes, only on overflow.
+        s.spacing.scroll = style::ScrollStyle {
+            bar_width: 8.,
+            bar_inner_margin: 2.,
+            bar_outer_margin: 3.,
+            handle_min_length: 34.,
+            foreground_color: true,
+            ..style::ScrollStyle::solid()
+        };
     });
 }
 #[derive(Clone, Copy)]

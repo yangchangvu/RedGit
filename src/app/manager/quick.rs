@@ -370,8 +370,6 @@ impl App {
         let mut switch = None;
         let height = list_height(ui.ctx().content_rect().height());
         ui.spacing_mut().item_spacing.y = 0.;
-        ui.spacing_mut().scroll.bar_width = 5.;
-        ui.spacing_mut().scroll.floating_allocated_width = 6.;
         let mut scroll = ScrollArea::vertical()
             .id_salt("quick-options")
             .min_scrolled_height(height)
