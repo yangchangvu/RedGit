@@ -480,6 +480,15 @@ fn idle_open_first_page_fetch_and_detached_recovery() {
     assert_eq!(git(&["-C", "local", "rev-parse", "HEAD"]), first);
     assert_eq!(app.tabs[0].log.len(), 1);
     assert!(app.check.is_none());
+    assert_eq!(
+        app.tabs[0].remote_result.unwrap().1,
+        upstream::Outcome::Updated
+    );
+    app.background(&ctx);
+    assert!(
+        app.check.is_none(),
+        "the same tab must respect its fetch interval"
+    );
     // A real fast-forward and a subsequent no-op must not clear the
     // previously selected commit, scroll position, search, or details.
     let detail = app.tabs[0].detail.clone().unwrap();

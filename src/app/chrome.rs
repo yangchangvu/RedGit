@@ -662,7 +662,12 @@ impl App {
                 }
             }
             if idx == 1 && enabled {
-                if self.check.as_ref().is_some_and(|check| check.owner == t.id) {
+                if cfg.fetch_minutes > 0
+                    && self
+                        .check
+                        .as_ref()
+                        .is_some_and(|check| check.running_for(t))
+                {
                     resp.on_hover_text("Checking upstream in the background…");
                 } else {
                     resp.on_hover_text(t.fetch_tip(cfg.fetch_minutes));
@@ -714,18 +719,25 @@ impl App {
             let title = ui.painter().layout_job(title_job);
             let paint = ui.painter().with_clip_rect(mid);
             paint.galley(title_rect.center() - title.size() / 2., title, p.text);
-            let label = if t.refs.ahead + t.refs.behind > 0 {
-                format!("{}  ↑{} ↓{}", t.refs.branch, t.refs.ahead, t.refs.behind)
+            if let Some(status) = t.fetch_status(self.check.as_ref(), cfg.fetch_minutes > 0) {
+                status.paint(ui, mid, p, cfg.motion);
+                if hover.hovered() {
+                    hover.on_hover_text(status.tooltip());
+                }
             } else {
-                t.refs.branch.clone()
-            };
-            paint.text(
-                pos2(mid.center().x, mid.top() + 29.),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(11.5),
-                p.muted,
-            );
+                let label = if t.refs.ahead + t.refs.behind > 0 {
+                    format!("{}  ↑{} ↓{}", t.refs.branch, t.refs.ahead, t.refs.behind)
+                } else {
+                    t.refs.branch.clone()
+                };
+                paint.text(
+                    pos2(mid.center().x, mid.top() + 29.),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(11.5),
+                    p.muted,
+                );
+            }
         }
         if alpha > 0. {
             let mut status = ui.new_child(UiBuilder::new().id_salt("progress-pill").max_rect(dock));

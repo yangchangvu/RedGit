@@ -164,6 +164,7 @@ pub fn background_fetch(
     branch: &str,
     env: &[(String, String)],
     cancel: &AtomicBool,
+    mut progress: impl FnMut(String),
 ) -> Result<bool, String> {
     let branch = commands::network_branch(branch, "branch")?;
     commands::network_branch(remote, "remote")?;
@@ -186,7 +187,7 @@ pub fn background_fetch(
         quiet.push((key.into(), value.into()));
     }
     let mut step = fetch_step(remote, branch);
-    step.args.insert(1, "--quiet".into());
-    step.run(dir, &quiet, cancel, &mut |_| {}, &mut VecDeque::new())?;
+    step.args.insert(1, "--progress".into());
+    step.run(dir, &quiet, cancel, &mut progress, &mut VecDeque::new())?;
     Ok(old.as_ref() != Some(&tip(dir, env, &reference)?))
 }

@@ -396,7 +396,7 @@ fn background_check_follows_force_push_without_touching_head_index_tags_or_fetch
     pair.git(&pair.origin, &["branch", "-M", "main"]);
     pair.git(&pair.origin, &["tag", "new-tag"]);
     let cancel = AtomicBool::new(false);
-    let check = || background_fetch(work, "origin", "main", &pair.env, &cancel);
+    let check = || background_fetch(work, "origin", "main", &pair.env, &cancel, |_| {});
     assert!(check().unwrap());
     assert!(!check().unwrap());
     assert_eq!(

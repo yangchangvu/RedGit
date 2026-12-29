@@ -4,6 +4,13 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Fetch nền trên thanh công cụ (v0.2.18)
+
+- Khi Git thực sự kiểm tra upstream, ô giữa thanh công cụ giữ nguyên tên repo và hiện `Fetching · origin/main` ở dòng dưới. Rê chuột lên ô này để xem nhánh đích, giai đoạn và thời gian đã chạy. Bấm vào ô vẫn mở Quick Launch.
+- Thanh tiến trình dùng phần trăm Git báo cho từng giai đoạn. Khi chưa có số liệu, thanh chuyển động nhẹ nếu **Reduce motion** đang tắt.
+- Kết quả **Checked** (đã kiểm tra), **Updated** (nhánh theo dõi đã thay đổi) hoặc **Fetch failed** hiện ngắn rồi trả lại tên nhánh. Khi gặp lỗi, bấm **Fetch** để xem chi tiết hoặc đăng nhập lại. Nếu chủ động chạy lệnh Git khác, lệnh đó được ưu tiên.
+- **Preferences → Check upstream** điều chỉnh khoảng cách giữa các lần kiểm tra. Chuyển tab trước khi đến hạn không làm phát sinh thêm lần Fetch.
+
 ## Điều khiển cửa sổ (v0.2.17)
 
 Nút **Đóng (×)** sát góc trên bên phải và cao bằng thanh tiêu đề. Khi cửa sổ chưa phóng to, kéo ở mép phải ngay dưới nút Đóng để đổi kích thước theo đường chéo. Nếu một tab còn chạy lệnh Git, RedGit vẫn yêu cầu chờ hoặc dừng lệnh trước khi thoát.
@@ -22,7 +29,7 @@ Nút **Đóng (×)** sát góc trên bên phải và cao bằng thanh tiêu đ�
 - Mở **Stashes** dưới **Tags** ở thanh bên trái. Chọn một dòng để chuyển sang **History**, cuộn tới nhãn `stash@{n}` và xem file đã lưu. Nếu commit gốc nằm ngoài phạm vi đang xem, stash được chọn có một dòng riêng ở đầu danh sách.
 - **Ctrl+3** tới stash mới nhất. Nếu chưa có stash, phím này mở hộp thoại tạo stash. Ô **Filter** tìm theo tên, nhánh, mã SHA hoặc số stash.
 - Chuột phải trên stash ở thanh bên hoặc đồ thị để **Apply**, **Rename**, **Save as Patch**, **Pop**, **Branch from stash** hoặc **Delete**. Phím **Delete** mở hộp thoại xác nhận. Đổi tên giữ nguyên nội dung và đưa stash lên đầu danh sách. Đổi tên stash trên cùng cần Git có hỗ trợ `git reflog write`.
-- Kiểm tra upstream tự động chạy im lặng. Rê chuột lên **Fetch** để xem trạng thái. Khi bấm Fetch thủ công, tiến trình vẫn hiện ở giữa thanh công cụ.
+- Kiểm tra upstream tự động không hiện chấm trên nút Fetch. Rê chuột lên **Fetch** để xem trạng thái. Khi bấm Fetch thủ công, tiến trình vẫn hiện ở giữa thanh công cụ.
 
 ## Menu và chuyển động (v0.2.14)
 

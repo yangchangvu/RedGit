@@ -26,7 +26,7 @@ fn elapsed(d: Duration) -> String {
     }
 }
 
-fn phase_info(line: &str) -> (&str, Option<u8>, Option<&str>) {
+pub(super) fn phase_info(line: &str) -> (&str, Option<u8>, Option<&str>) {
     let line = line.strip_prefix("remote:").unwrap_or(line).trim();
     let (phase, rest) = line.split_once(':').unwrap_or((line, ""));
     let rest = rest.trim_start();

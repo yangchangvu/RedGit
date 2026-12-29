@@ -48,7 +48,7 @@ enum Panel {
 #[derive(Default)]
 struct Tab {
     checked: Option<(Instant, String)>,
-    remote_result: Option<(Instant, String)>,
+    remote_result: Option<(Instant, upstream::Outcome)>,
     opened: Option<Instant>,
     first_page: bool,
     history_due: bool,
