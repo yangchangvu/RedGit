@@ -78,7 +78,16 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.20 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.21 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          ### Thay đổi từ v0.2.20
+
+          - **History** giữ thanh cuộn hiển thị khi danh sách dài hơn khung. Tay kéo rộng 8 px và dài tối thiểu 34 px để dễ nhận biết vị trí, kể cả với lịch sử 20.000 commit.
+          - Cột thời gian chừa chỗ cho thanh cuộn. Phần chi tiết commit và danh sách file thay đổi cũng dùng thanh cuộn mới.
+          - **Dark Mode** dùng lớp phủ xám xanh và bóng mềm để làm nổi bật hộp thoại. Chế độ sáng giữ nguyên lớp phủ tối.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.20 ]]; then
             cat >> "$notes" <<'CHANGES'
           ### Thay đổi từ v0.2.19
 
