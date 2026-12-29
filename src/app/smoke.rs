@@ -795,3 +795,118 @@ fn plus_opens_one_searchable_manager_and_enter_reuses_open_tabs() {
     frame(&mut app, &ctx, vec![key(Key::ArrowUp)]);
     assert_eq!(app.manager.selected.as_ref(), Some(&root.join("Harbor")));
 }
+
+#[test]
+fn close_catches_a_fast_click_on_the_last_pixel_without_resizing() {
+    for (width, height, scale) in [
+        (900., 540., 1.),
+        (1280., 720., 1.25),
+        (1280., 720., 1.5),
+        (960., 540., 2.),
+    ] {
+        for maximized in [false, true] {
+            let ctx = Context::default();
+            crate::style::fonts(&ctx);
+            let mut app = App::start(&ctx, vec![], None);
+            let mut tick = |events| {
+                let mut input = RawInput {
+                    screen_rect: Some(box_at(0., 0., width, height)),
+                    events,
+                    ..Default::default()
+                };
+                let viewport = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+                viewport.maximized = Some(maximized);
+                viewport.native_pixels_per_point = Some(scale);
+                let output = ctx.run(input, |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        let bounds = ui.max_rect();
+                        app.content(ui, bounds);
+                        app.resize(ctx, bounds);
+                    });
+                });
+                output.viewport_output[&ViewportId::ROOT].commands.clone()
+            };
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            let last = width - 1. / scale;
+            for pos in [
+                pos2(last, 0.),
+                pos2(last, 16.),
+                pos2(width - 26., 0.),
+                pos2(width - 51., 32.),
+                pos2(width - 26., 16.),
+            ] {
+                tick(vec![Event::PointerMoved(pos2(150., 360.))]);
+                // The pointer can move from the work area to the corner and click
+                // before the next frame, with no prior hover on the button.
+                let commands = tick(vec![
+                    Event::PointerMoved(pos),
+                    button(pos, true),
+                    button(pos, false),
+                ]);
+                assert_eq!(
+                    commands
+                        .iter()
+                        .filter(|cmd| matches!(cmd, ViewportCommand::Close))
+                        .count(),
+                    1,
+                    "click at {pos:?} scale {scale}, maximized {maximized}: {commands:?}"
+                );
+                assert!(
+                    !commands
+                        .iter()
+                        .any(|cmd| matches!(cmd, ViewportCommand::BeginResize(_)))
+                );
+            }
+            let maximize = pos2(width - 54., 16.);
+            let commands = tick(vec![
+                Event::PointerMoved(maximize),
+                button(maximize, true),
+                button(maximize, false),
+            ]);
+            assert!(commands.iter().any(
+                |cmd| matches!(cmd, ViewportCommand::Maximized(value) if *value != maximized)
+            ));
+            assert!(
+                !commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, ViewportCommand::Close))
+            );
+            let grip = pos2(last, 38.);
+            let commands = tick(vec![
+                Event::PointerMoved(grip),
+                button(grip, true),
+                button(grip, false),
+            ]);
+            assert_eq!(
+                commands.iter().any(|cmd| matches!(
+                    cmd,
+                    ViewportCommand::BeginResize(ResizeDirection::NorthEast)
+                )),
+                !maximized
+            );
+            assert!(
+                !commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, ViewportCommand::Close))
+            );
+            let edge = pos2(last, 90.);
+            let commands = tick(vec![Event::PointerMoved(edge), button(edge, true)]);
+            assert_eq!(
+                commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, ViewportCommand::BeginResize(ResizeDirection::East))),
+                !maximized
+            );
+            assert!(
+                !commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, ViewportCommand::Close))
+            );
+        }
+    }
+}

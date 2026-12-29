@@ -166,6 +166,18 @@ fn paint_toolbar_badge(
     }
 }
 
+/// Keep the whole caption strip clickable, including the last device pixel.
+/// Derive the buttons from the right edge so drawing and resize hit tests agree.
+pub(super) fn caption_buttons(bounds: Rect) -> [Rect; 3] {
+    let right = bounds.right();
+    let top = bounds.top();
+    [
+        box_at(right - 144., top, 46., 33.),
+        box_at(right - 98., top, 46., 33.),
+        Rect::from_min_max(pos2(right - 52., top), pos2(right, top + 33.)),
+    ]
+}
+
 impl App {
     pub(super) fn chrome(&mut self, ui: &mut Ui, r: Rect) {
         let p = self.palette;
@@ -367,28 +379,48 @@ impl App {
         if title_action(ui, ap, "preferences", "Preferences", "\u{e713}", p).clicked() {
             cmds.push(Cmd::Preferences);
         }
-        for (idx, glyph) in [
-            "\u{e921}",
-            if maximized { "\u{e923}" } else { "\u{e922}" },
-            "\u{e8bb}",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let rect = box_at(end - 139. + idx as f32 * 45., y + 3., 42., 26.);
-            let resp = hit(ui, rect, ("titlebar", idx), p, false);
-            let close = idx == 2 && resp.hovered();
-            if close {
-                ui.painter().rect_filled(rect, 7, rgb(0xc42b1c));
+        for (idx, rect) in caption_buttons(r).into_iter().enumerate() {
+            let resp = ui.interact(rect, ui.id().with(("titlebar", idx)), Sense::click());
+            // egui also targets the nearest button a few points outside its rect.
+            // Keep that tolerance out of the resize grip and the toolbar below.
+            let inside = ui.rect_contains_pointer(rect);
+            let close = idx == 2;
+            let pressed = resp.is_pointer_button_down_on();
+            let active = inside && (resp.hovered() || pressed);
+            if active {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                let fill = match (close, pressed) {
+                    (true, true) => rgb(0xa82217),
+                    (true, false) => rgb(0xc42b1c),
+                    (false, true) => p.select,
+                    (false, false) => p.hover,
+                };
+                ui.painter().rect_filled(rect, 0, fill);
             }
-            icon(
-                ui,
-                rect.center(),
-                glyph,
-                10.,
-                if close { Color32::WHITE } else { p.text },
-            );
-            if resp.clicked() {
+            if close {
+                let ink = if active { Color32::WHITE } else { p.text };
+                for dx in [-5.5, 5.5] {
+                    let d = vec2(dx, 5.5);
+                    ui.painter().line_segment(
+                        [rect.center() - d, rect.center() + d],
+                        Stroke::new(1.5_f32, ink),
+                    );
+                }
+            } else {
+                let glyph = if idx == 0 {
+                    "\u{e921}"
+                } else if maximized {
+                    "\u{e923}"
+                } else {
+                    "\u{e922}"
+                };
+                icon(ui, rect.center(), glyph, 10., p.text);
+            }
+            if resp.clicked()
+                && resp
+                    .interact_pointer_pos()
+                    .is_none_or(|pos| rect.contains(pos))
+            {
                 ui.ctx().send_viewport_cmd(match idx {
                     0 => ViewportCommand::Minimized(true),
                     1 => ViewportCommand::Maximized(!maximized),

@@ -1009,6 +1009,10 @@ impl App {
         let Some(point) = ctx.pointer_hover_pos() else {
             return;
         };
+        let buttons = chrome::caption_buttons(r);
+        if buttons.iter().any(|rect| rect.contains(point)) {
+            return;
+        }
         use egui::ResizeDirection as D;
         let x = if point.x <= r.left() + 4. {
             -1
@@ -1017,7 +1021,8 @@ impl App {
         } else {
             0
         };
-        let y = if point.y <= r.top() + 4. {
+        // The top-right resize grip starts just below the Close button.
+        let y = if point.y <= r.top() + 4. || (x == 1 && point.y < buttons[2].bottom() + 8.) {
             -1
         } else if point.y >= r.bottom() - 4. {
             1
