@@ -4,6 +4,10 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Điều khiển cửa sổ (v0.2.17)
+
+Nút **Đóng (×)** sát góc trên bên phải và cao bằng thanh tiêu đề. Khi cửa sổ chưa phóng to, kéo ở mép phải ngay dưới nút Đóng để đổi kích thước theo đường chéo. Nếu một tab còn chạy lệnh Git, RedGit vẫn yêu cầu chờ hoặc dừng lệnh trước khi thoát.
+
 ## Quản lý repo và lịch sử (v0.2.16)
 
 - Bấm **+** hoặc **Ctrl+T** để mở Repository Manager. Lọc theo tên hoặc đường dẫn, dùng **↑ / ↓** để chọn, **Enter** hoặc nhấn đúp để mở. Nếu repo đã mở, RedGit chuyển đến tab đó. **Ctrl+F** đưa con trỏ về ô tìm kiếm, **Esc** xóa bộ lọc.
