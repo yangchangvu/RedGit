@@ -44,6 +44,9 @@ pub fn fonts(ctx: &Context) {
     ctx.set_fonts(fonts);
 }
 pub fn setup(ctx: &Context, dark: bool, motion: bool) {
+    // RedGit resolves Follow system itself. Pin egui to the same style slot
+    // before setting visuals so a light system cannot reset dark popups.
+    ctx.set_theme(if dark { Theme::Dark } else { Theme::Light });
     let p = Palette::new(dark);
     let mut v = if dark {
         Visuals::dark()
@@ -53,6 +56,8 @@ pub fn setup(ctx: &Context, dark: bool, motion: bool) {
     v.window_fill = p.bg;
     v.panel_fill = p.bg;
     v.extreme_bg_color = p.bg;
+    v.text_edit_bg_color = Some(p.input);
+    v.text_cursor.stroke.color = p.blue;
     v.faint_bg_color = p.soft;
     v.override_text_color = Some(p.text);
     v.selection.bg_fill = p.select;
@@ -67,8 +72,8 @@ pub fn setup(ctx: &Context, dark: bool, motion: bool) {
     v.widgets.hovered.bg_stroke = Stroke::new(1_f32, p.blue);
     v.widgets.active.weak_bg_fill = p.select;
     v.widgets.open.weak_bg_fill = p.select;
-    v.window_corner_radius = 6.into();
-    v.menu_corner_radius = 9.into();
+    v.window_corner_radius = 5.into();
+    v.menu_corner_radius = 5.into();
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         for (style, size) in [
@@ -92,6 +97,7 @@ pub fn setup(ctx: &Context, dark: bool, motion: bool) {
 pub struct Palette {
     pub bg: Color32,
     pub soft: Color32,
+    pub input: Color32,
     pub gap: Color32,
     pub text: Color32,
     pub muted: Color32,
@@ -113,6 +119,7 @@ impl Palette {
         Self {
             bg: c(0xffffff, 0x20242b),
             soft: c(0xf6f8fb, 0x252b34),
+            input: c(0xffffff, 0x191f28),
             gap: c(0xe8edf4, 0x161a21),
             text: c(0x19283d, 0xe2e6ee),
             muted: c(0x556579, 0xa8b5c9),
@@ -380,6 +387,61 @@ pub fn split(
 pub fn box_at(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w.max(0.), h.max(0.)))
 }
+/// Shared search surface for the sidebar, history, repository manager and launcher.
+pub fn search_box(
+    ui: &mut Ui,
+    rect: Rect,
+    id: &str,
+    value: &mut String,
+    hint: &str,
+    p: Palette,
+) -> Response {
+    let icon_width = if rect.height() <= 26. { 24. } else { 29. };
+    let clear = if value.is_empty() { 5. } else { 24. };
+    let pad = ((rect.height() - 18.) * 0.5).floor().max(1.) as i8;
+    ui.painter().rect_filled(rect, 5, p.input);
+    icon(
+        ui,
+        rect.left_center() + vec2(icon_width * 0.52, 0.),
+        "\u{e721}",
+        13.,
+        p.muted,
+    );
+    let field = box_at(
+        rect.left() + icon_width,
+        rect.top(),
+        rect.width() - icon_width - clear,
+        rect.height(),
+    );
+    let mut response = ui.put(
+        field,
+        TextEdit::singleline(value)
+            .id_salt(id)
+            .frame(false)
+            .desired_width(field.width())
+            .margin(Margin::symmetric(0, pad))
+            .text_color(p.text)
+            .hint_text(RichText::new(hint).color(p.muted)),
+    );
+    if !value.is_empty() {
+        let cancel = Rect::from_center_size(rect.right_center() - vec2(13., 0.), vec2(20., 20.));
+        let button = hit(ui, cancel, (id, "clear"), p, false);
+        icon(ui, cancel.center(), "\u{e711}", 10., p.muted);
+        if button.on_hover_text("Clear").clicked() {
+            value.clear();
+            response.mark_changed();
+            response.request_focus();
+        }
+    }
+    ui.painter().rect_stroke(
+        rect,
+        5,
+        (1., if response.has_focus() { p.blue } else { p.line }),
+        StrokeKind::Inside,
+    );
+    response
+}
+
 pub fn glyph_button(ui: &mut Ui, rect: Rect, id: &str, code: &str, tip: &str, p: Palette) -> bool {
     let r = hit(ui, rect, id, p, false);
     icon(ui, rect.center(), code, 13., p.muted);

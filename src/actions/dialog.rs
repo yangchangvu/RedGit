@@ -1007,21 +1007,14 @@ fn modal_style(ui: &mut Ui) {
         Color32::from_rgb(203, 226, 253)
     };
 
-    ui.visuals_mut().widgets.inactive.corner_radius = 6.into();
-    ui.visuals_mut().widgets.active.corner_radius = 6.into();
-    ui.visuals_mut().widgets.hovered.corner_radius = 6.into();
+    ui.visuals_mut().widgets.inactive.corner_radius = 5.into();
+    ui.visuals_mut().widgets.active.corner_radius = 5.into();
+    ui.visuals_mut().widgets.hovered.corner_radius = 5.into();
 }
 fn modal_frame(ctx: &Context) -> egui::Frame {
-    let panel = if ctx.style().visuals.dark_mode {
-        Color32::from_rgb(33, 39, 49)
-    } else {
-        Color32::WHITE
-    };
-
     egui::Frame::popup(&ctx.style())
         .inner_margin(20)
-        .fill(panel)
-        .corner_radius(13)
+        .corner_radius(5)
 }
 #[allow(clippy::too_many_arguments)]
 fn paint_modal(
@@ -1081,7 +1074,22 @@ impl Dialog {
         dismiss: bool,
         body: impl FnOnce(&mut Ui) -> bool,
     ) -> bool {
-        let id = Id::new(("redgit_overlay", title));
+        Self::overlay_inner(ctx, Some(title), width, dismiss, body)
+    }
+
+    /// A search-first popup with the same backdrop, motion and dismissal as other dialogs.
+    pub fn command_palette(ctx: &Context, width: f32, body: impl FnOnce(&mut Ui) -> bool) -> bool {
+        Self::overlay_inner(ctx, None, width, true, body)
+    }
+
+    fn overlay_inner(
+        ctx: &Context,
+        title: Option<&'static str>,
+        width: f32,
+        dismiss: bool,
+        body: impl FnOnce(&mut Ui) -> bool,
+    ) -> bool {
+        let id = Id::new(("redgit_overlay", title.unwrap_or("Quick Launch")));
         let time = now(ctx);
         let motion = ctx.style().animation_time > 0.;
         let started = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id.with("entered"), || time));
@@ -1097,9 +1105,10 @@ impl Dialog {
         let scrim = ctx.layer_painter(layer).add(Shape::Noop);
         let mut sizing = false;
         let moving = t < 0.78 && ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        let frame = modal_frame(ctx).inner_margin(if title.is_some() { 20 } else { 10 });
         let response = egui::Modal::new(id)
             .area(area)
-            .frame(modal_frame(ctx))
+            .frame(frame)
             .backdrop_color(Color32::TRANSPARENT)
             .show(ctx, |ui| {
                 sizing = ui.is_sizing_pass();
@@ -1110,13 +1119,15 @@ impl Dialog {
                 modal_style(ui);
                 ui.set_width(width.min((ctx.content_rect().width() - 64.).max(230.)));
                 let mut close = false;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(title).size(18.).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = dialog_close_button(ui);
+                if let Some(title) = title {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(title).size(18.).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            close = dialog_close_button(ui);
+                        });
                     });
-                });
-                ui.add_space(3.);
+                    ui.add_space(3.);
+                }
                 let done = body(ui);
                 close || done
             });

@@ -144,47 +144,18 @@ impl Manager {
             self.focus = true;
         }
         let field = box_at(left, top, width, 31.);
-        ui.painter().rect_filled(field, 5, p.bg);
-        icon(
+        let response = search_box(
             ui,
-            field.left_center() + vec2(15., 0.),
-            "\u{e721}",
-            14.,
-            p.muted,
-        );
-        let response = ui.put(
-            box_at(left + 28., top + 1., width - 53., 29.),
-            TextEdit::singleline(&mut self.search)
-                .id_salt("repo_query")
-                .hint_text("Find by name or path")
-                .frame(false)
-                .desired_width(width - 53.)
-                .margin(Margin::symmetric(1, 6)),
+            field,
+            "repo_query",
+            &mut self.search,
+            "Find by name or path",
+            p,
         );
         if keyboard && std::mem::take(&mut self.focus) {
             response.request_focus();
         }
         if response.changed() {
-            self.reveal = true;
-        }
-        ui.painter().rect_stroke(
-            field,
-            5,
-            (1., if response.has_focus() { p.blue } else { p.line }),
-            StrokeKind::Inside,
-        );
-        if !self.search.is_empty()
-            && glyph_button(
-                ui,
-                box_at(field.right() - 24., top + 4., 21., 23.),
-                "clear_query",
-                "\u{e711}",
-                "Clear search",
-                p,
-            )
-        {
-            self.search.clear();
-            self.focus = true;
             self.reveal = true;
         }
         let mut x = left;
@@ -520,7 +491,7 @@ impl Manager {
 }
 
 // Keep the differentiating end of a path visible when several checkouts share a prefix.
-fn short_folder(path: &str, width: f32) -> String {
+pub(super) fn short_folder(path: &str, width: f32) -> String {
     let limit = (width / 6.6) as usize;
     if path.chars().count() <= limit {
         return path.into();

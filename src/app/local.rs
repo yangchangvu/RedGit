@@ -713,11 +713,13 @@ impl Tab {
             p,
         );
         surface(ui, box_at(x, y, w, 32.), p.bg, "filter", |ui| {
-            let response = ui.put(
+            let response = search_box(
+                ui,
                 box_at(x + 6., y + 4., w - 70., 24.),
-                TextEdit::singleline(&mut self.changes_filter)
-                    .desired_width(w - 70.)
-                    .hint_text("Filter changes…"),
+                "local-filter",
+                &mut self.changes_filter,
+                "Filter changes…",
+                p,
             );
             if std::mem::take(&mut self.focus_search) {
                 response.request_focus()
