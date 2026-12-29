@@ -653,13 +653,21 @@ impl App {
     fn start(
         ctx: &Context,
         paths: Vec<PathBuf>,
-        preview: Option<(PathBuf, String, Instant)>,
+        mut preview: Option<(PathBuf, String, Instant)>,
     ) -> Self {
-        let cfg = if preview.is_some() || cfg!(test) {
+        let mut cfg = if preview.is_some() || cfg!(test) {
             Config::default()
         } else {
             Config::load()
         };
+        // Exercise the real theme initialization in --preview quick-dark, pull-dark, etc.
+        if let Some((_, mode, _)) = &mut preview
+            && let Some(base) = mode.strip_suffix("-dark")
+        {
+            cfg.system = false;
+            cfg.dark = true;
+            *mode = base.to_owned();
+        }
         let workspace = cfg.workspaces.iter().position(|w| w.is_active).unwrap_or(0);
         let dark = if cfg.system {
             ctx.system_theme() == Some(Theme::Dark)
@@ -719,6 +727,14 @@ impl App {
         {
             app.cfg.recent = paths;
             app.blank();
+        } else if app
+            .preview
+            .as_ref()
+            .is_some_and(|(_, mode, _)| mode == "quick")
+            && !paths.is_empty()
+        {
+            app.open(paths[0].clone());
+            app.cfg.recent = paths;
         } else if paths.is_empty() && app.cfg.restore {
             app.restore_workspace()
         } else {
@@ -1199,11 +1215,21 @@ impl App {
             && self.popup.is_none()
             && matches!(
                 mode.as_str(),
-                "accounts" | "pull" | "match" | "push" | "fetch" | "branch" | "checkout" | "merge"
+                "quick"
+                    | "accounts"
+                    | "pull"
+                    | "match"
+                    | "push"
+                    | "fetch"
+                    | "branch"
+                    | "checkout"
+                    | "merge"
             )
             && start.elapsed() < Duration::from_secs(10)
         {
-            if mode == "accounts" {
+            if mode == "quick" {
+                self.cmds.push(Cmd::Quick)
+            } else if mode == "accounts" {
                 self.cmds.push(Cmd::Accounts)
             } else {
                 self.cmds.push(Cmd::Action(

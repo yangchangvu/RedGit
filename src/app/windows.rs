@@ -108,16 +108,23 @@ impl App {
         let Some(view) = self.popup else {
             return;
         };
+        if view == Popup::Quick {
+            if Dialog::command_palette(ctx, 584., |ui| self.quick_window(ui)) {
+                self.popup = None;
+                self.query.clear();
+                self.focus_query = true;
+            }
+            return;
+        }
         let (title, width) = match view {
             Popup::Update => ("Check for Updates", 410.),
             Popup::Preferences => ("Preferences", 512.),
             Popup::Workspace => ("Workspaces", 438.),
-            Popup::Quick => ("Quick Launch", 562.),
             Popup::Help => ("Keyboard shortcuts", 445.),
             Popup::Stats => ("Repository statistics", 512.),
             Popup::Rebase => ("Interactive rebase", 672.),
             Popup::Log => ("Git operations", 625.),
-            Popup::Accounts => return,
+            Popup::Accounts | Popup::Quick => return,
         };
         let close = overlay(ctx, title, width, |ui| match view {
             Popup::Update => self.updater.show(
@@ -127,7 +134,6 @@ impl App {
                     .iter()
                     .any(|t| !t.description.is_empty() || !t.message.is_empty()),
             ),
-            Popup::Quick => self.quick_window(ui),
             Popup::Workspace => self.workspace_window(ui),
             Popup::Preferences => self.preference_window(ui),
             Popup::Log => log_window(ui, &mut self.tabs[self.active], self.palette),
@@ -147,7 +153,7 @@ impl App {
                 }
             }
             Popup::Help => shortcuts_window(ui, self.palette),
-            Popup::Accounts => false,
+            Popup::Accounts | Popup::Quick => false,
         });
         if close && !self.updater.installing() {
             self.popup = None;
@@ -158,10 +164,6 @@ impl App {
                 ctx.data_mut(|d| {
                     d.remove::<redgit::actions::RebaseEditor>(Id::new("redgit_rebase"))
                 });
-            }
-            if view == Popup::Quick {
-                self.query.clear();
-                self.focus_query = true;
             }
         }
     }
@@ -343,158 +345,6 @@ impl App {
             return true;
         }
         false
-    }
-
-    fn quick_window(&mut self, ui: &mut Ui) -> bool {
-        let p = self.palette;
-        let state = ui.make_persistent_id("quick-row");
-        let mut selected = ui.data(|d| d.get_temp::<usize>(state)).unwrap_or(0);
-        let mut reposition = false;
-        let edit = ui.add(
-            TextEdit::singleline(&mut self.query)
-                .hint_text("Find tabs, repositories or commands")
-                .desired_width(f32::INFINITY)
-                .margin(Margin::symmetric(9, 7)),
-        );
-        if self.focus_query || edit.changed() {
-            self.focus_query = false;
-            selected = 0;
-            reposition = true;
-        }
-        edit.request_focus();
-        let needle = self.query.trim().to_lowercase();
-        let words: Vec<_> = needle.split_whitespace().collect();
-        let mut options = Vec::<(String, String, Cmd)>::new();
-        let mut add = |name: &str, label: &str, cmd: Cmd| {
-            if !words.is_empty() {
-                let item = format!("{name} {label}").to_lowercase();
-                if !words.iter().all(|w| item.contains(w)) {
-                    return;
-                }
-            }
-            options.push((name.to_string(), label.to_string(), cmd));
-        };
-        for (idx, t) in self.tabs.iter().enumerate() {
-            if t.ready {
-                add(
-                    &t.name,
-                    if idx == self.active {
-                        "Current tab"
-                    } else {
-                        "Switch tab"
-                    },
-                    Cmd::Activate(idx),
-                );
-            }
-        }
-        add("Open repository", "Ctrl+O", Cmd::Open);
-        add(
-            "Clone repository",
-            "Git",
-            Cmd::Action(Action::Clone, String::new()),
-        );
-        add(
-            "Initialize repository",
-            "Git",
-            Cmd::Action(Action::Init, String::new()),
-        );
-        if self.tabs[self.active].ready {
-            add("Local Changes", "Ctrl+1", Cmd::Page(Page::Local));
-            add("History", "Ctrl+2", Cmd::Page(Page::History));
-            add("Stashes", "Ctrl+3", Cmd::Stashes);
-            add("Refresh", "F5", Cmd::Refresh);
-            add("Show in folder", "Repository", Cmd::Folder);
-            add("Open in console", "Repository", Cmd::Console);
-            add("Git accounts", "Repository", Cmd::Accounts);
-            add("Repository statistics", "History", Cmd::Stats);
-            add("Git operations", "Log", Cmd::Log);
-            add("Interactive rebase", "Git", Cmd::InteractiveRebase);
-            for action in [
-                Action::Fetch,
-                Action::Pull,
-                Action::Push,
-                Action::Stash,
-                Action::Branch,
-                Action::Tag,
-                Action::Checkout,
-                Action::Rebase,
-                Action::Merge,
-                Action::ApplyPatch,
-                Action::FormatPatch,
-                Action::Archive,
-                Action::AddRemote,
-                Action::AddWorktree,
-                Action::UpdateSubmodules,
-                Action::AddSubmodule,
-                Action::Lfs,
-                Action::Bisect,
-                Action::GarbageCollect,
-            ] {
-                add(action.label(), "Git", Cmd::Action(action, String::new()));
-            }
-        }
-        add("Workspaces", "Window", Cmd::Workspace);
-        add("Preferences", "Settings", Cmd::Preferences);
-        add("Keyboard shortcuts", "F1", Cmd::Help);
-        for path in &self.cfg.recent {
-            if !self.tabs.iter().any(|t| &t.root == path) {
-                add(&path.to_string_lossy(), "Recent", Cmd::Path(path.clone()));
-            }
-        }
-        if options.is_empty() {
-            ui.weak("No matching repositories or commands");
-            return false;
-        }
-        let n = options.len();
-        selected = selected.min(n - 1);
-        if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
-            selected = (selected + 1) % n;
-            reposition = true;
-        }
-        if ui.input(|i| i.key_pressed(Key::ArrowUp)) {
-            selected = (selected + n - 1) % n;
-            reposition = true;
-        }
-        let mut chosen = ui.input(|i| i.key_pressed(Key::Enter)).then_some(selected);
-        let mut list = ScrollArea::vertical()
-            .max_height(available(ui).min(353.))
-            .id_salt("quick-options");
-        if reposition {
-            list = list.vertical_scroll_offset((selected.saturating_sub(5)) as f32 * 33.);
-        }
-        list.show_rows(ui, 27., n, |ui, range| {
-            for idx in range {
-                let (name, kind, _) = &options[idx];
-                let (r, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 27.), Sense::hover());
-                let response = hit(ui, r, ("opt", idx), p, selected == idx);
-                clipped(
-                    ui,
-                    r.shrink2(vec2(8., 0.)).with_max_x(r.right() - 100.),
-                    name,
-                    p.text,
-                    false,
-                );
-                text(
-                    ui,
-                    r.right_center() - vec2(9., 0.),
-                    Align2::RIGHT_CENTER,
-                    kind,
-                    12.,
-                    p.muted,
-                );
-                if response.clicked() {
-                    chosen = Some(idx);
-                }
-            }
-        });
-        ui.data_mut(|d| d.insert_temp(state, selected));
-        if let Some(i) = chosen {
-            self.cmds.push(options.swap_remove(i).2);
-            true
-        } else {
-            false
-        }
     }
 }
 

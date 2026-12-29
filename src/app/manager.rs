@@ -3,6 +3,7 @@ use redgit::engine::overview::{self, Overview};
 use std::{collections::HashSet, sync::mpsc, thread};
 
 mod discovery;
+mod quick;
 pub(super) fn same_path(a: &Path, b: &Path) -> bool {
     a == b || (cfg!(windows) && key(a) == key(b))
 }
@@ -78,7 +79,7 @@ pub(super) struct Manager {
     scan: Option<mpsc::Receiver<Scan>>,
     cancel: Arc<AtomicBool>,
     found: Scan,
-    started: bool,
+    last_scan: Option<Instant>,
     reveal: bool,
     pub(super) refresh: bool,
     open_count: usize,
@@ -140,7 +141,7 @@ impl Manager {
         let stop = self.cancel.clone();
         let (tx, rx) = mpsc::channel();
         self.scan = Some(rx);
-        self.started = true;
+        self.last_scan = Some(Instant::now());
         let ctx = ctx.clone();
         thread::spawn(move || {
             let _ = tx.send(discovery::find(roots, &stop));
@@ -247,32 +248,43 @@ impl App {
         self.manager.reset_filters();
     }
 
+    fn sync_catalog(&mut self, ctx: &Context, opening: bool, refresh: bool) {
+        let m = &mut self.manager;
+        let interactive = self.preview.is_none() && !cfg!(test);
+        if let Some(scan) = m.scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            m.scan = None;
+            m.found = scan;
+            m.populate(&self.cfg, &self.tabs);
+        } else if opening || refresh || m.open_count != self.tabs.iter().filter(|t| t.ready).count()
+        {
+            m.populate(&self.cfg, &self.tabs);
+        }
+        if interactive
+            && (refresh
+                || opening
+                    && m.scan.is_none()
+                    && m.last_scan
+                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(60)))
+        {
+            m.start_scan(
+                ctx,
+                discovery::roots(&self.cfg.scan_roots, &self.cfg.recent),
+            );
+        }
+    }
+
     pub(super) fn manager_ui(&mut self, ui: &mut Ui, area: Rect) {
         let ctx = ui.ctx();
         let id = self.tabs[self.active].id;
         let m = &mut self.manager;
         let first = m.active != Some(id);
         let refresh = std::mem::take(&mut m.refresh);
-        let interactive = self.preview.is_none() && !cfg!(test);
+        self.sync_catalog(ctx, first, refresh);
+        let m = &mut self.manager;
         if first || refresh {
             m.active = Some(id);
             m.focus = true;
-            m.populate(&self.cfg, &self.tabs);
             m.select(m.selected.clone());
-            if interactive && (!m.started || refresh) {
-                m.start_scan(
-                    ctx,
-                    discovery::roots(&self.cfg.scan_roots, &self.cfg.recent),
-                );
-            }
-        }
-        if m.open_count != self.tabs.iter().filter(|t| t.ready).count() {
-            m.populate(&self.cfg, &self.tabs);
-        }
-        if let Some(scan) = m.scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            m.scan = None;
-            m.found = scan;
-            m.populate(&self.cfg, &self.tabs);
         }
         m.draw(
             ui,

@@ -919,3 +919,131 @@ fn close_catches_a_fast_click_on_the_last_pixel_without_resizing() {
         }
     }
 }
+
+#[test]
+fn quick_launch_keys_switch_tabs_and_dispatch_commands_once() {
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![], None);
+    crate::style::setup(&ctx, true, false);
+    app.cfg.motion = false;
+    app.palette = Palette::new(true);
+    for name in ["Harbor", "Orchid", "Atlas"] {
+        if app.tabs.last().unwrap().ready {
+            app.blank();
+        }
+        let t = &mut app.tabs[app.active];
+        t.name = name.into();
+        t.ready = true;
+        t.root = std::env::temp_dir().join(name);
+    }
+    let open = |app: &mut App| {
+        app.cmds.push(Cmd::Quick);
+        app.dispatch(&ctx);
+        for _ in 0..3 {
+            frame(app, &ctx, vec![]);
+        }
+    };
+    let key = |app: &mut App, key| {
+        let k = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame(app, &ctx, vec![k(true), k(false)]);
+    };
+    open(&mut app);
+    assert!(app.popup == Some(Popup::Quick));
+    key(&mut app, Key::ArrowDown);
+    key(&mut app, Key::Enter);
+    assert_eq!(app.active, 1);
+    assert_eq!(app.tabs.len(), 3);
+    assert!(app.popup.is_none());
+    open(&mut app);
+    frame(&mut app, &ctx, vec![Event::Text("@harbor".into())]);
+    key(&mut app, Key::Enter);
+    assert_eq!(app.active, 0);
+    assert!(app.popup.is_none());
+    open(&mut app);
+    frame(&mut app, &ctx, vec![Event::Text("> preferences".into())]);
+    key(&mut app, Key::Enter);
+    assert!(app.popup == Some(Popup::Preferences));
+    app.popup = None;
+    open(&mut app);
+    key(&mut app, Key::Tab);
+    key(&mut app, Key::Tab);
+    frame(&mut app, &ctx, vec![Event::Text("orchid".into())]);
+    key(&mut app, Key::Enter);
+    assert!(
+        app.popup == Some(Popup::Quick),
+        "a command-only query must not open a repository"
+    );
+    key(&mut app, Key::Tab);
+    key(&mut app, Key::Enter);
+    assert_eq!(app.active, 1);
+    open(&mut app);
+    key(&mut app, Key::Escape);
+    assert!(app.popup.is_none());
+    assert_eq!(app.tabs.len(), 3);
+}
+
+#[test]
+fn app_theme_controls_edit_fields_overlays_and_history_on_an_opposite_system_theme() {
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![], None);
+    let t = &mut app.tabs[0];
+    t.ready = true;
+    t.commit_count = 630;
+    t.refs.upstream = "origin/main".into();
+    t.refs.branch = "main".into();
+    for dark in [true, false, true] {
+        let os = if dark { Theme::Light } else { Theme::Dark };
+        let colors = Palette::new(dark);
+        crate::style::setup(&ctx, dark, false);
+        app.palette = colors;
+        let screen = box_at(0., 0., 960., 600.);
+        let run = |app: &mut App| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(screen),
+                    system_theme: Some(os),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        assert_eq!(ui.visuals().dark_mode, dark);
+                        assert_eq!(ui.visuals().text_edit_bg_color(), colors.input);
+                        assert_eq!(ui.visuals().text_color(), colors.text);
+                        app.content(ui, ui.max_rect());
+                    });
+                    Dialog::overlay(ctx, "Test overlay", 450., true, |ui| {
+                        assert_eq!(ui.visuals().dark_mode, dark);
+                        assert_eq!(ui.visuals().window_fill(), colors.bg);
+                        assert_eq!(ui.visuals().text_edit_bg_color(), colors.input);
+                        ui.label("Test");
+                        false
+                    });
+                },
+            )
+        };
+        run(&mut app);
+        let out = run(&mut app);
+        let labels: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| {
+                if let Shape::Text(t) = &s.shape {
+                    Some(t.galley.text())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(labels.contains(&"630 commits"));
+        assert!(!labels.contains(&"630"));
+        assert!(!labels.contains(&"Current + upstream"));
+    }
+}

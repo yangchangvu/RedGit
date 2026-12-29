@@ -4,6 +4,13 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Quick Launch và giao diện (v0.2.19)
+
+- **Ctrl+P** mở ô tìm kiếm. Repo đã ghim, tab đang mở, repo gần đây và repo trên máy dùng chung danh sách với Repository Manager. Mỗi đường dẫn hiện một lần. Chọn repo đã mở để chuyển tab.
+- Gõ tên, một phần đường dẫn hoặc phím tắt. Dùng `@` để chỉ tìm repo và `>` để chỉ tìm lệnh. Bấm tiêu đề nhóm hoặc **Tab** để đổi nhóm, **↑ / ↓** để chọn, **Enter** để mở, **Esc** để đóng.
+- Số commit đã nạp nằm trên đầu bảng History. Bấm biểu tượng nhánh cạnh kính lúp để đổi phạm vi. Chỉ Local Changes giữ số file ở thanh bên.
+- Các ô tìm kiếm, popup, diff và khung commit dùng cùng chế độ sáng hoặc tối với phần còn lại của ứng dụng.
+
 ## Fetch nền trên thanh công cụ (v0.2.18)
 
 - Khi Git thực sự kiểm tra upstream, ô giữa thanh công cụ giữ nguyên tên repo và hiện `Fetching · origin/main` ở dòng dưới. Rê chuột lên ô này để xem nhánh đích, giai đoạn và thời gian đã chạy. Bấm vào ô vẫn mở Quick Launch.
@@ -41,7 +48,7 @@ Nút **Đóng (×)** sát góc trên bên phải và cao bằng thanh tiêu đ�
 
 **History** mặc định hiển thị các commit có thể đến được từ HEAD và nhánh upstream đang theo dõi. Nhánh cục bộ cũ, tag cũ hoặc nhánh remote đã ngừng theo dõi có thể còn trên máy sau khi máy chủ viết lại lịch sử. Chúng không tự động thêm các dòng lịch sử riêng vào chế độ này. Khi detached, ứng dụng hiển thị thêm lịch sử nhánh local gợi ý quay lại nếu có.
 
-- Bấm bộ chọn cạnh kính lúp để chuyển giữa **Current + upstream**, **HEAD only** và **All refs**. Chọn một nhánh hoặc tag ở thanh bên để chỉ xem lịch sử của nó. Số cạnh History là số commit đã nạp theo bộ lọc và giới hạn hiện tại.
+- Bấm bộ chọn cạnh kính lúp để chuyển giữa **Current + upstream**, **HEAD only** và **All refs**. Chọn một nhánh hoặc tag ở thanh bên để chỉ xem lịch sử của nó. Số trên đầu bảng History là số commit đã nạp theo bộ lọc và giới hạn hiện tại.
 - **All refs** gồm nhánh local, nhánh theo dõi remote và tag trên máy. Các ref khôi phục nội bộ được ẩn. Mỗi stash hiển thị bên cạnh commit gốc và không tính vào số commit. Đổi chế độ xem không xóa dữ liệu và không checkout.
 - **Preferences** trên thanh tiêu đề mở thẳng trang tùy chọn. Nút **+** nằm sau tab cuối, luôn trong tầm nhìn khi có nhiều tab.
 
