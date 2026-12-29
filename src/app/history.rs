@@ -240,11 +240,13 @@ impl Tab {
         let mut top = r.top();
         if self.search || !self.branch_filter.is_empty() || !self.path_filter.is_empty() {
             let field = box_at(r.left() + 6., top + 3., (r.width() * 0.47).min(440.), 24.);
-            let response = ui.put(
+            let response = search_box(
+                ui,
                 field,
-                TextEdit::singleline(&mut self.history_filter)
-                    .hint_text("Search message, author, ref or SHA…")
-                    .desired_width(field.width()),
+                "history-filter",
+                &mut self.history_filter,
+                "Message, author, ref or SHA",
+                p,
             );
             if std::mem::take(&mut self.focus_search) {
                 response.request_focus()
@@ -295,7 +297,6 @@ impl Tab {
             hash
         };
         for (left, right, title) in [
-            (r.left(), author, "Graph & subject"),
             (author, hash, "Author"),
             (hash, date, "SHA"),
             (date, r.right(), "Commit time"),
@@ -304,14 +305,8 @@ impl Tab {
                 continue;
             }
             let h = box_at(left, top, right - left, 24.);
-            if title != "Graph & subject" || h.width() > 374. {
-                let mut center = h.center();
-                if title == "Graph & subject" {
-                    center.x = center.x.max(h.left() + 246.);
-                }
-                ui.painter()
-                    .text(center, Align2::CENTER_CENTER, title, bold(12.), p.muted);
-            }
+            ui.painter()
+                .text(h.center(), Align2::CENTER_CENTER, title, bold(12.), p.muted);
             if left != r.left() {
                 ui.painter()
                     .vline(left, h.y_range(), Stroke::new(1_f32, p.line));
@@ -342,13 +337,9 @@ impl Tab {
         } else {
             "Current + upstream"
         };
-        let scope = box_at(
-            r.left() + 31.,
-            top + 1.,
-            (author - r.left() - 36.).clamp(74., 150.),
-            22.,
-        );
-        let toggle = hit(ui, scope, "history_scope", p, false);
+        let scope = box_at(r.left() + 30., top + 1., 36., 22.);
+        let toggle = hit(ui, scope, "history_scope", p, false)
+            .on_hover_text(format!("History scope · {label}"));
         let mut action = None;
         egui::Popup::menu(&toggle).show(|ui| {
             ui.set_min_width(195.);
@@ -368,20 +359,30 @@ impl Tab {
         } else {
             p.muted
         };
-        clipped(
-            ui,
-            scope.shrink2(vec2(6., 0.)).with_max_x(scope.right() - 18.),
-            label,
-            ink,
-            false,
-        );
         icon(
             ui,
-            scope.right_center() - vec2(10., 0.),
-            "\u{e70d}",
-            10.,
+            scope.left_center() + vec2(11., 0.),
+            "\u{e8ad}",
+            14.,
             ink,
         );
+        icon(ui, scope.right_center() - vec2(8., 0.), "\u{e70d}", 9., ink);
+        let n = self.commit_count;
+        let count = if n == 1 {
+            "1 commit".to_owned()
+        } else {
+            format!("{n} commits")
+        };
+        let meta = box_at(scope.right() + 8., top, author - scope.right() - 15., 24.);
+        if meta.width() >= 96. {
+            let pos = pos2(
+                ((r.left() + author) * 0.5).max(meta.left() + 47.),
+                meta.center().y,
+            );
+            let bounds = text(ui, pos, Align2::CENTER_CENTER, &count, 11.5, p.muted);
+            ui.interact(bounds, ui.id().with("history-count"), Sense::hover())
+                .on_hover_text("Loaded commits in this view, excluding stashes");
+        }
         if let Some(i) = action {
             self.all_refs = i == 2;
             self.branch_filter = if i == 1 { "HEAD".into() } else { String::new() };

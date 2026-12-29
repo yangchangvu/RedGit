@@ -49,11 +49,8 @@ impl Tab {
                 p.text,
                 self.page == page,
             );
-            let count = match page {
-                Page::Local => self.changes.len().saturating_sub(self.hidden_count),
-                Page::History => self.commit_count,
-            };
-            if count > 0 {
+            let count = self.changes.len().saturating_sub(self.hidden_count);
+            if page == Page::Local && count > 0 {
                 let s = count.to_string();
                 let width = 10. + s.len() as f32 * 7.;
                 let tag = box_at(a.right() - width - 6., a.top() + 3., width, 20.);
@@ -65,12 +62,13 @@ impl Tab {
             }
         }
         let entry = box_at(left + 2., top + 96., w - 4., 26.);
-        ui.put(
+        search_box(
+            ui,
             entry,
-            TextEdit::singleline(&mut self.sidebar_filter)
-                .hint_text("Filter branches, tags, stashes…")
-                .desired_width(entry.width())
-                .margin(Margin::symmetric(7, 4)),
+            "refs-filter",
+            &mut self.sidebar_filter,
+            "Filter…",
+            p,
         );
         let list = box_at(left, top + 130., w, r.height() - 136.);
         let filter = self.sidebar_filter.trim().to_lowercase();
