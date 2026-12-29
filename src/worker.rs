@@ -62,9 +62,43 @@ impl Read {
         }
     }
 }
+pub struct TextPreview {
+    pub lines: Vec<String>,
+    pub columns: usize,
+}
+
+impl TextPreview {
+    // Measure once on the file worker so scrolling past a long line doesn't
+    // collapse the horizontal range of the virtualized source view.
+    fn new(raw: &str) -> Self {
+        let mut columns = 0;
+        let lines = raw
+            .lines()
+            .map(|line| {
+                let shown = &line[..line.floor_char_boundary(Self::LIMIT)];
+                let tabs = shown.as_bytes().iter().filter(|&&b| b == b'\t').count();
+                let suffix = if shown.len() < line.len() { 2 } else { 0 };
+                columns = columns.max(shown.chars().count() + 3 * tabs + suffix);
+                line.to_owned()
+            })
+            .collect();
+        Self { lines, columns }
+    }
+
+    const LIMIT: usize = 16384;
+
+    pub fn display(line: &str) -> String {
+        let mut text = line[..line.floor_char_boundary(Self::LIMIT)].replace('\t', "    ");
+        if line.len() > Self::LIMIT {
+            text.push_str(" …");
+        }
+        text
+    }
+}
+
 pub enum Preview {
     Diff(Box<redgit::diff::DiffView>, usize),
-    Text(Vec<String>),
+    Text(TextPreview),
     Image(Box<redgit::images::Images>),
 }
 pub enum Data {
@@ -148,7 +182,7 @@ impl Task {
                     git::diff(r, &f.mode, &f.sha, &f.path, &f.old)?
                 };
                 let view = if matches!(f.mode.as_str(), "tree" | "blame") {
-                    Preview::Text(raw.lines().map(String::from).collect())
+                    Preview::Text(TextPreview::new(&raw))
                 } else {
                     let mut view = redgit::diff::DiffView::default();
                     view.set(&f.path, &raw, &f.mode);

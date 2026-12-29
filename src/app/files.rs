@@ -340,7 +340,8 @@ impl Tab {
                     } else {
                         name.rsplit('/').next().unwrap_or(name)
                     };
-                    let (rect, _) = ui.allocate_exact_size(vec2(body.width(), 24.), Sense::hover());
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::hover());
                     let selected = if folder {
                         active.is_none() && list.selected_dir.as_deref() == Some(name)
                     } else {
@@ -589,11 +590,12 @@ impl List {
         ui: &mut Ui,
         area: Rect,
         p: Palette,
-        lines: &[String],
+        source: &crate::worker::TextPreview,
         path: &str,
         mode: &str,
         seq: u64,
     ) {
+        let lines = &source.lines;
         let head = box_at(area.left(), area.top(), area.width(), 31.);
         ui.painter().rect_filled(head, 0, p.soft);
         ui.painter()
@@ -738,16 +740,14 @@ impl List {
             }
             ui.spacing_mut().item_spacing.y = 0.;
             let col = lines.len().to_string().len() as f32 * 8. + 18.;
+            let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&FontId::monospace(13.), '0'));
+            let width = col + 12. + source.columns as f32 * advance;
             scroll.show_rows(ui, 18., lines.len(), |ui, visible| {
                 for i in visible {
                     let text = &lines[i];
-                    let code = if text.len() > 16384 {
-                        format!("{} …", &text[..text.floor_char_boundary(16384)])
-                    } else {
-                        text.replace('\t', "    ")
-                    };
+                    let code = crate::worker::TextPreview::display(text);
                     let (rect, _) = ui.allocate_exact_size(
-                        vec2((col + 12. + code.len() as f32 * 8.).max(body.width()), 18.),
+                        vec2(width.max(ui.available_width()), 18.),
                         Sense::hover(),
                     );
                     if self.hits.binary_search(&i).is_ok() {
