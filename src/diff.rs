@@ -435,13 +435,16 @@ impl DiffView {
                 scroll: vp.left(),
                 visible: vp.translate(ui.min_rect().min.to_vec2()),
             };
-            let width = (m.indent()
+            // Only the document contributes to scroll extent. The viewport is
+            // rounded differently at fractional DPI and changes while bars animate.
+            let width = m.indent()
                 + self.doc.cols as f32 * advance
                 + 14.
-                + if m.split { vp.width() / 2. } else { 0. })
-            .max(vp.width());
-            let height = (n as f32 * ROW).max(vp.height());
-            let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
+                + if m.split { vp.width() / 2. } else { 0. };
+            let size = vec2(width, n as f32 * ROW);
+            ui.set_min_size(size);
+            let rect = Rect::from_min_size(ui.min_rect().min, size.max(vp.size()));
+            let resp = ui.interact(rect, ui.id().with("diff_text"), Sense::click_and_drag());
             m.visible = vp.translate(rect.min.to_vec2());
             let resp = resp.on_hover_and_drag_cursor(egui::CursorIcon::Text);
             if (resp.clicked() || resp.secondary_clicked() || resp.drag_started() || resp.dragged())
@@ -770,6 +773,65 @@ mod tests {
         assert_eq!(view.current, 1);
         assert_eq!(byte_at("\t💙r", 5), 5);
     }
+    #[test]
+    fn diff_scrollbars_settle_at_fractional_scale() {
+        for scale in [1., 1.25, 1.5, 1.75] {
+            let ctx = egui::Context::default();
+            let track = egui::Color32::from_rgb(12, 34, 56);
+            ctx.style_mut(|s| {
+                s.visuals.extreme_bg_color = track;
+                s.spacing.scroll = egui::style::ScrollStyle::solid();
+                s.animation_time = 0.175;
+            });
+            let mut time = 0.;
+            let mut v = DiffView::default();
+            for (columns, rows, expected) in [
+                (200, 60, 2),
+                (12, 4, 0),
+                (12, 60, 1),
+                (200, 4, 1),
+                (12, 4, 0),
+            ] {
+                let patch = format!(
+                    "@@ -0,0 +1,{rows} @@\n{}",
+                    format!("+{}\n", "x".repeat(columns)).repeat(rows)
+                );
+                v.set("preview.txt", &patch, "history");
+                for frame in 0..35 {
+                    time += 1. / 60.;
+                    let mut input = egui::RawInput {
+                        time: Some(time),
+                        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(734.75, 344.75))),
+                        ..Default::default()
+                    };
+                    input
+                        .viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(scale);
+                    let out = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ctx, |ui| {
+                                v.show(ui, &mut false);
+                            });
+                    });
+                    if frame >= 23 {
+                        let bars = out
+                            .shapes
+                            .iter()
+                            .filter(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.fill == track))
+                            .count();
+                        assert_eq!(
+                            bars, expected,
+                            "scale {scale}, {columns}x{rows}, frame {frame}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn switching_large_patches_in_narrow_panes() {
         let ctx = egui::Context::default();

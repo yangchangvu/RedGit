@@ -746,10 +746,8 @@ impl List {
                 for i in visible {
                     let text = &lines[i];
                     let code = crate::worker::TextPreview::display(text);
-                    let (rect, _) = ui.allocate_exact_size(
-                        vec2(width.max(ui.available_width()), 18.),
-                        Sense::hover(),
-                    );
+                    let (rect, _) = ui.allocate_exact_size(vec2(width, 18.), Sense::hover());
+                    let rect = rect.with_max_x(rect.right().max(ui.clip_rect().right()));
                     if self.hits.binary_search(&i).is_ok() {
                         ui.painter().rect_filled(
                             rect,
