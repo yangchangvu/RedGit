@@ -121,27 +121,26 @@ fn read_bytes(input: impl Read) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn from_git(repo: &Path, spec: &str) -> Result<Option<Source>, String> {
+pub(crate) fn git_reader(repo: &Path) -> Command {
     let mut cmd = Command::new(crate::read_git_exe());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd
-        .current_dir(repo)
-        .args([
-            "--no-pager",
-            "--no-optional-locks",
-            "cat-file",
-            "blob",
-            spec,
-        ])
+    cmd.current_dir(repo)
+        .args(["--no-pager", "--no-optional-locks", "cat-file"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
+fn from_git(repo: &Path, spec: &str) -> Result<Option<Source>, String> {
+    let mut child = git_reader(repo)
+        .args(["blob", spec])
         .spawn()
         .map_err(|e| e.to_string())?;
     let bytes = read_bytes(child.stdout.take().expect("piped git output"));
@@ -156,25 +155,59 @@ fn from_git(repo: &Path, spec: &str) -> Result<Option<Source>, String> {
     Source::decode(bytes).map(Some)
 }
 
-fn from_disk(repo: &Path, path: &str) -> Result<Option<Source>, String> {
+pub(crate) fn worktree_file(
+    repo: &Path,
+    path: &str,
+) -> Result<Option<(std::path::PathBuf, std::fs::Metadata)>, String> {
     let path = repo.join(path);
-    match path.symlink_metadata() {
+    let info = match path.symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
-        Ok(info) if !info.is_file() || info.len() > MAX_BYTES => {
-            return Err("Not a previewable image.".into());
+        Ok(info) if !info.is_file() => {
+            return Err("Expected a regular file.".into());
         }
-        _ => {}
+        Ok(info) => info,
     };
     let real = path.canonicalize().map_err(|e| e.to_string())?;
     if !real.starts_with(repo.canonicalize().map_err(|e| e.to_string())?) {
-        return Err("Image is outside this worktree.".into());
+        return Err("File is outside this worktree.".into());
+    }
+    Ok(Some((real, info)))
+}
+
+fn from_disk(repo: &Path, path: &str) -> Result<Option<Source>, String> {
+    let Some((real, info)) = worktree_file(repo, path)? else {
+        return Ok(None);
+    };
+    if info.len() > MAX_BYTES {
+        return Err("Image exceeds 24 MiB.".into());
     }
     let data = read_bytes(File::open(real).map_err(|e| e.to_string())?)?;
     Source::decode(data).map(Some)
 }
 
 pub fn load(repo: &Path, mode: &str, sha: &str, path: &str, old: &str) -> Result<Images, String> {
+    let (before, after) = versions(repo, mode, sha, path, old, from_git, from_disk)?;
+    Ok(Images {
+        path: path.to_owned(),
+        before,
+        after,
+        wipe: false,
+        fraction: 0.5,
+        checker: None,
+    })
+}
+
+// Images and time-based media must refer to exactly the same Git revisions.
+pub(crate) fn versions<T>(
+    repo: &Path,
+    mode: &str,
+    sha: &str,
+    path: &str,
+    old: &str,
+    from_git: impl Fn(&Path, &str) -> Result<Option<T>, String>,
+    from_disk: impl Fn(&Path, &str) -> Result<Option<T>, String>,
+) -> Result<(Option<T>, Option<T>), String> {
     let old = if old.is_empty() { path } else { old };
     for p in [path, old] {
         if p.is_empty()
@@ -182,7 +215,7 @@ pub fn load(repo: &Path, mode: &str, sha: &str, path: &str, old: &str) -> Result
                 .components()
                 .all(|c| matches!(c, Component::Normal(_)))
         {
-            return Err("Expected a relative image path.".into());
+            return Err("Expected a relative media path.".into());
         }
     }
     let (before, after) = match mode {
@@ -220,19 +253,12 @@ pub fn load(repo: &Path, mode: &str, sha: &str, path: &str, old: &str) -> Result
                 (before, after)
             }
         }
-        _ => return Err("Unknown image view.".into()),
+        _ => return Err("Unknown media view.".into()),
     };
     if before.is_none() && after.is_none() {
-        return Err("No image data available.".into());
+        return Err("No preview data available.".into());
     }
-    Ok(Images {
-        path: path.to_owned(),
-        before,
-        after,
-        wipe: false,
-        fraction: 0.5,
-        checker: None,
-    })
+    Ok((before, after))
 }
 
 impl Images {

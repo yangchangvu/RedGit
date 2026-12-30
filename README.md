@@ -4,6 +4,14 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Xem media và ổn định thanh cuộn (v0.2.23)
+
+- Sửa hiện tượng thanh cuộn ngang và dọc nhấp nháy khi đổi từ diff dài sang diff ngắn hoặc dùng màn hình có tỉ lệ hiển thị lẻ.
+- Xem video, âm thanh và GIF trong Local Changes, Changes và File Tree. Chọn **Before** hoặc **After** khi có cả hai phiên bản. Hỗ trợ thêm ảnh BMP và WebP tĩnh.
+- Video và âm thanh dùng bộ giải mã có sẵn của Windows. Định dạng nhận diện gồm MP4, M4V, MOV, WebM, WMV, MP3, WAV, FLAC, M4A, AAC, OGG và Opus. Hỗ trợ phát thực tế tùy codec trên máy.
+- Chỉ giải mã khi chọn file. GIF và video nhỏ (tối đa 16 MiB cho video) hiện khung hình đầu sau khi dừng chọn. Bấm **Play** để phát. Đổi file, phiên bản hoặc repo sẽ dừng phát.
+- Giới hạn xem trước là 64 MiB cho video và âm thanh, 24 MiB và 4 triệu pixel mỗi khung cho GIF. RedGit đọc dữ liệu Git cục bộ, không tự tải nội dung từ Git LFS.
+
 ## Thanh cuộn cho danh sách và bản diff (v0.2.22)
 
 - **Unstaged**, **Staged** và **Diff** có thanh cuộn riêng theo kiểu History. Khi nội dung vượt khung, vị trí cuộn luôn hiện cả khi chuột ở ngoài vùng đó.

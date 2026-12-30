@@ -42,3 +42,4 @@ pub fn read_git_exe() -> PathBuf {
 }
 pub mod identity;
 pub mod images;
+pub mod media;

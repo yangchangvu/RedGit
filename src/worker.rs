@@ -100,6 +100,7 @@ pub enum Preview {
     Diff(Box<redgit::diff::DiffView>, usize),
     Text(TextPreview),
     Image(Box<redgit::images::Images>),
+    Media(Box<redgit::media::Media>),
 }
 pub enum Data {
     Open(PathBuf, PathBuf, std::collections::BTreeSet<String>),
@@ -163,15 +164,12 @@ impl Task {
             }
             Read::Tree(sha) => Data::Tree(git::tree(r, &sha)?),
             Read::File(f) => {
-                if matches!(
-                    f.path
-                        .rsplit('.')
-                        .next()
-                        .unwrap_or("")
-                        .to_ascii_lowercase()
-                        .as_str(),
-                    "png" | "jpg" | "jpeg" | "ico"
-                ) && f.mode != "blame"
+                if f.mode != "blame" && redgit::media::is_media(&f.path) {
+                    let media = redgit::media::Media::load(r, &f.mode, &f.sha, &f.path, &f.old)?;
+                    return Ok(Box::new(Data::File(f, Preview::Media(Box::new(media)))));
+                }
+                if redgit::media::is_image(&f.path)
+                    && f.mode != "blame"
                     && let Ok(pic) = redgit::images::load(r, &f.mode, &f.sha, &f.path, &f.old)
                 {
                     return Ok(Box::new(Data::File(f, Preview::Image(Box::new(pic)))));
@@ -196,15 +194,8 @@ impl Task {
                 let mut preview = None;
                 if include_diff
                     && let Some(c) = d.changes.first()
-                    && !matches!(
-                        c.path
-                            .rsplit('.')
-                            .next()
-                            .unwrap_or("")
-                            .to_ascii_lowercase()
-                            .as_str(),
-                        "png" | "jpg" | "jpeg" | "ico"
-                    )
+                    && !redgit::media::is_image(&c.path)
+                    && !redgit::media::is_media(&c.path)
                     && let Ok(raw) = git::diff(r, "history", &sha, &c.path, &c.old)
                     && raw.len() < 256 * 1024
                 {

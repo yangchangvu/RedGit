@@ -456,6 +456,8 @@ impl Tab {
                 if self.file.as_ref() == Some(&f) {
                     self.preview_started = None;
                     let same = matches!((&self.view,&v),(Some(Preview::Diff(a,_)),Preview::Diff(b,_)) if a.same_content(b));
+                    let same = same
+                        || matches!((&self.view,&v),(Some(Preview::Media(a)),Preview::Media(b)) if a.unchanged(b));
                     if !same {
                         self.view = Some(v);
                     }
@@ -1009,7 +1011,12 @@ impl App {
                 }
             }
         }
-        for t in &mut self.tabs {
+        for (index, t) in self.tabs.iter_mut().enumerate() {
+            if index != self.active
+                && let Some(Preview::Media(media)) = &mut t.view
+            {
+                media.stop();
+            }
             t.poll(&self.pool, ctx)
         }
         if !self.workspace_queue.is_empty()

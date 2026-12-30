@@ -525,6 +525,7 @@ impl Tab {
                 }
             }
             Some(Preview::Image(image)) => image.show(ui),
+            Some(Preview::Media(media)) => media.show(ui),
             Some(Preview::Text(lines)) => {
                 self.detail_list
                     .text_preview(ui, area, p, lines, path, mode, self.seq[6])
