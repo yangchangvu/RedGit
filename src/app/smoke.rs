@@ -1227,3 +1227,114 @@ fn delete_on_unstaged_selection_opens_review_and_escape_keeps_files() {
     assert!(!app.tabs[0].busy());
     assert_eq!(app.tabs[0].selected.len(), 2);
 }
+
+#[test]
+fn pull_routes_a_saved_conflict_to_review_and_waits_for_confirmation() {
+    let root = std::env::temp_dir().join(format!("redgit-scene-ui-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let git = |args: &[&str]| {
+        let out = fixture_command()
+            .current_dir(&root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", root.join("none"))
+            .args([
+                "-c",
+                "user.name=Review",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "core.autocrlf=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            args[0] != "merge" || args[1] == "--quit",
+            "{args:?}"
+        );
+        out.stdout
+    };
+    let name = "scene with spaces.scene";
+    let path = root.join(name);
+    git(&["init", "-q", "--template=", "-b", "main"]);
+    fs::write(&path, "skin: blue\nanimation: idle\n").unwrap();
+    git(&["add", name]);
+    git(&["commit", "-qm", "base"]);
+    git(&["switch", "-qc", "topic"]);
+    fs::write(&path, "skin: red\nanimation: idle\n").unwrap();
+    git(&["commit", "-qam", "skin"]);
+    git(&["switch", "-q", "main"]);
+    fs::write(&path, "skin: blue\nanimation: run\n").unwrap();
+    git(&["commit", "-qam", "animation"]);
+    git(&["merge", "--no-edit", "topic"]);
+    git(&["merge", "--quit"]);
+    let saved = "skin: red\nanimation: run\n";
+    assert_eq!(
+        super::resolve::suggestions(&root, name, &fs::read_to_string(&path).unwrap()).unwrap(),
+        [Some(saved.to_owned())]
+    );
+    fs::write(&path, saved).unwrap();
+    let before = git(&["ls-files", "-u"]);
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![], None);
+    crate::style::setup(&ctx, false, false);
+    let t = &mut app.tabs[0];
+    t.ready = true;
+    t.root = root.clone();
+    t.changes = redgit::engine::status(&root).unwrap();
+    assert!(t.changes[0].conflict);
+    app.cmds.push(Cmd::Action(Action::Pull, String::new()));
+    app.dispatch(&ctx);
+    assert!(app.dialog.is_none() && !app.tabs[0].busy());
+    let resolver = app.resolver.as_mut().unwrap();
+    let mut draw = |events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(box_at(0., 0., 900., 540.)),
+                ..Default::default()
+            },
+            |ctx| {
+                resolver.show(ctx);
+            },
+        )
+    };
+    let start = Instant::now();
+    let pos = loop {
+        let frame = draw(vec![]);
+        let text = |label: &str| {
+            frame.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            })
+        };
+        if text("Ours").is_some()
+            && text("Theirs").is_some()
+            && let Some(pos) = text("Mark resolved")
+        {
+            break pos;
+        }
+        assert!(start.elapsed() < Duration::from_secs(8));
+        thread::sleep(Duration::from_millis(12));
+    };
+    assert_eq!(git(&["ls-files", "-u"]), before);
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    draw(vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        draw(vec![Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    let job = resolver.take_resolution(&root).unwrap();
+    job.run(&root, &AtomicBool::new(false), |_| {}, &[])
+        .unwrap();
+    assert!(git(&["ls-files", "-u"]).is_empty());
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
+}

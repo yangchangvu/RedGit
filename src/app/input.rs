@@ -263,6 +263,18 @@ impl App {
         }
     }
 
+    fn review_conflict(&mut self, path: &str) {
+        let tab = &mut self.tabs[self.active];
+        if !tab.ready || tab.busy() {
+            return;
+        }
+        tab.switch(&self.pool, Page::Local);
+        match super::resolve::Resolver::open(&tab.root, path) {
+            Ok(resolver) => self.resolver = Some(resolver),
+            Err(e) => tab.errors = format!("Resolve conflicts · {path}\n{e}"),
+        }
+    }
+
     fn git_dialog(&mut self, action: Action, target: &str) {
         let t = &self.tabs[self.active];
         if t.busy() {
@@ -270,6 +282,12 @@ impl App {
             return;
         }
         if !t.ready && !matches!(action, Action::Clone | Action::Init) {
+            return;
+        }
+        if action == Action::Pull
+            && let Some(path) = t.conflict_path()
+        {
+            self.review_conflict(&path);
             return;
         }
         let detached = t.refs.branch == "HEAD" && action == Action::Pull;
@@ -429,14 +447,7 @@ impl App {
                     ctx.data_mut(|data| data.insert_temp(Id::new("redgit_rebase"), editor));
                     self.popup = Some(Popup::Rebase);
                 }
-                Cmd::Resolve(path) => {
-                    if t.ready && !t.busy() {
-                        match super::resolve::Resolver::open(&t.root, &path) {
-                            Ok(r) => self.resolver = Some(r),
-                            Err(e) => t.errors = e,
-                        }
-                    }
-                }
+                Cmd::Resolve(path) => self.review_conflict(&path),
                 Cmd::Workspace => {
                     self.new_workspace.clear();
                     self.popup = Some(Popup::Workspace);

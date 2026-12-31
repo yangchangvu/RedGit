@@ -516,3 +516,68 @@ fn create_branch_can_stash_restore_and_keep_a_recovery_copy() {
             .contains("RedGit auto-stash")
     );
 }
+
+#[test]
+fn resolve_saved_scene_then_pull_without_overwriting_the_worktree() {
+    let pair = Local::new();
+    let work = &pair.work;
+    let path = "base";
+    let file = work.join(path);
+    // A stash conflict has unmerged index entries but no merge in progress.
+    fs::write(&file, "skin: gold\nheight: 12\n").unwrap();
+    pair.git(work, &["stash", "push", "-m", "local"]);
+    fs::write(&file, "skin: red\nheight: 20\n").unwrap();
+    pair.git(work, &["commit", "-am", "updated scene"]);
+    let apply = runner::git(work, &pair.env)
+        .args(["stash", "apply"])
+        .output()
+        .unwrap();
+    assert!(!apply.status.success());
+    assert!(!work.join(".git/MERGE_HEAD").exists());
+    let saved = "skin: gold\nheight: 20\n";
+    fs::write(&file, saved).unwrap();
+    let entries = pair.git(work, &["ls-files", "-u"]);
+    assert_eq!(entries.lines().count(), 3);
+    let (stale, diffs) = Job::review_resolution(work, path, saved.into()).unwrap();
+    assert!(diffs[0].as_deref().unwrap().contains("+skin: gold"));
+    assert!(diffs[1].as_deref().unwrap().contains("+height: 20"));
+    assert_eq!(pair.git(work, &["ls-files", "-u"]), entries);
+    fs::write(&file, "external edit\n").unwrap();
+    let run = |job: Job| job.run(work, &AtomicBool::new(false), |_| {}, &pair.env);
+    assert!(run(stale).is_err());
+    assert_eq!(pair.git(work, &["ls-files", "-u"]), entries);
+    fs::write(&file, saved).unwrap();
+    let (valid, _) = Job::review_resolution(work, path, saved.into()).unwrap();
+    let (stale_index, _) = Job::review_resolution(work, path, saved.into()).unwrap();
+    run(valid).unwrap();
+    assert!(run(stale_index).is_err());
+    assert!(pair.git(work, &["ls-files", "-u"]).is_empty());
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+    assert_eq!(pair.git(work, &["show", ":base"]), saved.trim_end());
+    assert!(Job::review_resolution(work, path, saved.into()).is_err());
+    pair.add(&pair.origin, "other");
+    pair.run(&dialog(Action::Pull, "main", "main")).unwrap();
+    assert_eq!(pair.rev(work, "HEAD^"), pair.rev(&pair.origin, "HEAD"));
+    assert_eq!(fs::read_to_string(file).unwrap(), saved);
+    assert_eq!(pair.git(work, &["stash", "list"]).lines().count(), 1);
+}
+
+#[test]
+fn pull_reports_adjacent_edits_that_conflict_during_autostash() {
+    let pair = Local::new();
+    let scene = "scene.txt";
+    fs::write(pair.origin.join(scene), "skin: gold\nanimation: idle\n").unwrap();
+    pair.git(&pair.origin, &["add", scene]);
+    pair.git(&pair.origin, &["commit", "-qm", "base scene"]);
+    let pull = dialog(Action::Pull, "main", "main");
+    pair.run(&pull).unwrap();
+    fs::write(pair.work.join(scene), "skin: red\nanimation: idle\n").unwrap();
+    pair.git(&pair.work, &["add", scene]);
+    fs::write(pair.origin.join(scene), "skin: gold\nanimation: run\n").unwrap();
+    pair.git(&pair.origin, &["commit", "-am", "change animation"]);
+    let result = pair.run(&pull);
+    assert_eq!(pair.rev(&pair.work, "HEAD"), pair.rev(&pair.origin, "HEAD"));
+    assert!(!pair.git(&pair.work, &["ls-files", "-u"]).is_empty());
+    assert!(result.unwrap_err().contains("unmerged files"));
+    assert!(!pair.git(&pair.work, &["stash", "list"]).is_empty());
+}

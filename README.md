@@ -4,6 +4,12 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Xử lý xung đột và mở Console (v0.2.26)
+
+- Khi Git còn báo xung đột, **Pull** sẽ mở trình xử lý cho file đang chọn hoặc file xung đột đầu tiên. Nếu file đã hết dấu xung đột, so sánh bản đang lưu với **Ours** và **Theirs**, rồi chọn **Mark resolved** để stage đúng file đó. RedGit kiểm tra lại nội dung và trạng thái Git trước khi stage. Pull không tự chạy lại.
+- Với xung đột văn bản mà hai phía sửa các dòng riêng biệt, **Combine edits** đề xuất kết quả khi đối chiếu được từng dòng với bản gốc. Kiểm tra kết quả rồi chọn **Save resolution → Save & review**. Nếu Git đã cập nhật nhánh nhưng gặp xung đột lúc áp dụng lại stash, RedGit báo cần xử lý.
+- Trên Windows, **Console** mở cửa sổ lệnh riêng tại thư mục repo. Đường dẫn có dấu cách và ký tự đặc biệt được truyền trực tiếp cho Windows.
+
 ## Chọn thư mục và xử lý nhiều file (v0.2.25)
 
 - Trong **Unstaged**, chọn thư mục hoặc dùng Ctrl và Shift để chọn nhiều file. Nhấp chuột phải hoặc bấm **Delete** để xem danh sách trước khi xác nhận. Các thư mục con và file được chọn có nền liền nhau.

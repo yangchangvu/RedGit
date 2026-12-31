@@ -15,6 +15,8 @@ mod options;
 mod rebase;
 pub use rebase::{RebaseEditor, rebase_helper};
 mod remote;
+mod resolution;
+pub use resolution::read_resolution_file;
 mod runner;
 mod stash;
 mod sync;
@@ -206,6 +208,7 @@ pub struct Job {
     pub open: Option<PathBuf>,
     steps: Vec<Step>,
     cleanup: Option<Cleanup>,
+    resolution: Option<Box<resolution::Resolution>>,
     restore_stash: bool,
     expected_branch: Option<String>,
     match_target: Option<(String, String)>,

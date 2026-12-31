@@ -19,6 +19,7 @@ use std::{
 };
 mod chrome;
 mod compose;
+mod conflict_review;
 #[cfg(windows)]
 mod console;
 mod files;
@@ -98,6 +99,7 @@ struct Tab {
     message: String,
     description: String,
     staged_count: usize,
+    conflict_count: usize,
     amend: bool,
     focus_message: bool,
     profile: Option<Profile>,
@@ -135,6 +137,14 @@ impl Tab {
     fn invalidate(&mut self, i: usize) {
         self.seq[i] += 1;
         self.pending[i] = false;
+    }
+    fn conflict_path(&self) -> Option<String> {
+        let current = self.local_file.as_ref().map(|f| f.path.as_str());
+        self.changes
+            .iter()
+            .filter(|c| c.conflict)
+            .min_by_key(|c| Some(c.path.as_str()) != current)
+            .map(|c| c.path.clone())
     }
     fn busy(&self) -> bool {
         self.cancel.is_some()
@@ -360,6 +370,7 @@ impl Tab {
                     }
                     return;
                 }
+                self.conflict_count = changes.iter().filter(|c| c.conflict).count();
                 self.staged_count = changes.iter().filter(|c| c.index != ' ').count();
                 self.changes = changes;
                 self.rebuild(config.tree);
@@ -764,7 +775,7 @@ impl App {
         }
         if let Some((_, mode, _)) = &app.preview {
             let t = &mut app.tabs[app.active];
-            if matches!(mode.as_str(), "changes" | "image") {
+            if matches!(mode.as_str(), "changes" | "image" | "resolve") {
                 t.page = Page::Local
             }
             if mode == "preferences" {
@@ -976,6 +987,7 @@ impl App {
                     } else if matches!(
                         title.as_str(),
                         "Stage"
+                            | "Mark resolved"
                             | "Unstage"
                             | "Stage hunk"
                             | "Unstage hunk"
@@ -1006,7 +1018,9 @@ impl App {
                             self.active = old
                         }
                     }
-                    if ok && title == "Match remote" {
+                    if ok && title == "Mark resolved" {
+                        self.toast("File marked resolved and staged.");
+                    } else if ok && title == "Match remote" {
                         self.toast(
                             "Matched remote. See Tools → Git operations for recovery details.",
                         )
@@ -1149,13 +1163,34 @@ impl App {
             });
             area.min.y += 40.;
         }
-        if !tab.op.is_empty() {
+        if !tab.op.is_empty() || tab.conflict_count > 0 {
             let bar = box_at(area.left(), area.top(), area.width(), 33.);
             surface(ui, bar, p.select, "operation", |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(8.);
+                    if tab.conflict_count > 0 {
+                        ui.strong(if tab.conflict_count == 1 {
+                            "1 unresolved file".into()
+                        } else {
+                            format!("{} unresolved files", tab.conflict_count)
+                        });
+                        if ui
+                            .add_enabled(!tab.busy(), Button::new("Resolve…"))
+                            .clicked()
+                            && let Some(path) = tab.conflict_path()
+                        {
+                            self.cmds.push(Cmd::Resolve(path));
+                        }
+                        if tab.op.is_empty() {
+                            ui.weak("Resolve before pulling.");
+                            return;
+                        }
+                    }
                     ui.strong(format!("{} in progress", tab.op));
                     for action in [Action::Continue, Action::Skip, Action::Abort] {
+                        if action == Action::Continue && tab.conflict_count > 0 {
+                            continue;
+                        }
                         if action == Action::Skip && tab.op == "merge" {
                             continue;
                         }
@@ -1213,9 +1248,11 @@ impl App {
             && ready
             && self.dialog.is_none()
             && self.popup.is_none()
+            && self.resolver.is_none()
             && matches!(
                 mode.as_str(),
                 "quick"
+                    | "resolve"
                     | "accounts"
                     | "pull"
                     | "match"
@@ -1228,7 +1265,11 @@ impl App {
             )
             && start.elapsed() < Duration::from_secs(10)
         {
-            if mode == "quick" {
+            if mode == "resolve" {
+                if let Some(path) = tab.conflict_path() {
+                    self.cmds.push(Cmd::Resolve(path));
+                }
+            } else if mode == "quick" {
                 self.cmds.push(Cmd::Quick)
             } else if mode == "accounts" {
                 self.cmds.push(Cmd::Accounts)
@@ -1416,8 +1457,16 @@ impl eframe::App for App {
             });
         if let Some(r) = &mut self.resolver {
             if r.show(ctx) {
+                let tab = &mut self.tabs[self.active];
+                let job = r.take_resolution(&tab.root);
                 self.resolver = None;
-                self.tabs[self.active].read(&self.pool, Read::Status)
+                if let Some(job) = job
+                    && self.preview.is_none()
+                {
+                    tab.run(&self.pool, job);
+                } else {
+                    tab.read(&self.pool, Read::Status)
+                }
             }
         } else if self.popup == Some(Popup::Accounts) {
             self.account_window(ctx)

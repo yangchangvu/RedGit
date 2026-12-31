@@ -1,17 +1,15 @@
 //! Resolve standard or diff3 conflict markers in a temporary editor.
-//! Saving only replaces the validated worktree file. The index is untouched.
+//! Marker-free text goes to a separate read-only review before staging.
 use super::*;
-use std::{
-    fs,
-    io::{Read as _, Write as _},
-    ops::Range,
-};
+use std::{fs, io::Write as _, ops::Range};
 
-const MAX_TEXT: usize = 2 * 1024 * 1024;
+use redgit::actions::read_resolution_file as read_checked;
 
 pub(super) struct Resolver {
     root: PathBuf,
     path: String,
+    review: Option<super::conflict_review::Review>,
+    suggestions: Option<std::sync::mpsc::Receiver<Vec<Option<String>>>>,
     original: String,
     chunks: Vec<Chunk>,
     active: usize,
@@ -29,6 +27,7 @@ struct Chunk {
     right: String,
     result: String,
     resolved: bool,
+    combined: Option<String>,
     crlf: bool,
 }
 
@@ -59,6 +58,9 @@ fn parse(input: &str) -> Result<Vec<Chunk>, String> {
         let begin = offset;
         offset += line.len();
         let Some((b'<', n, left_name)) = marker(line) else {
+            if marker(line).is_some() {
+                return Err(format!("Unmatched conflict marker at line {}.", number + 1));
+            }
             continue;
         };
         let mut current = offset;
@@ -97,6 +99,7 @@ fn parse(input: &str) -> Result<Vec<Chunk>, String> {
                         right: source.into(),
                         result: String::new(),
                         resolved: false,
+                        combined: None,
                         crlf: line.ends_with("\r\n"),
                     });
                     complete = true;
@@ -115,75 +118,90 @@ fn parse(input: &str) -> Result<Vec<Chunk>, String> {
             return Err(format!("Incomplete conflict near line {}.", number + 1));
         }
     }
-    if chunks.is_empty() {
-        return Err("No standard text conflicts found. Resolve the file externally or stage the current result.".into());
-    }
     Ok(chunks)
 }
 
-fn check_link(info: &fs::Metadata) -> Result<(), String> {
-    if info.is_symlink() {
-        return Err("Symbolic links cannot be resolved here.".into());
+// Only suggest replacements with a one-to-one line mapping across all
+// three index entries. Never concatenate competing edits to the same line.
+fn combine(base: &[&str], left: &[&str], right: &[&str]) -> Option<String> {
+    if left.len() != right.len() || base.len() != left.len() || base.len() < 2 {
+        return None;
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if info.file_attributes() & 0x400 != 0 {
-            return Err("Linked directories and reparse points are not supported.".into());
-        }
+    let (mut used_left, mut used_right) = (false, false);
+    let mut result = String::new();
+    for ((base, left), right) in base.iter().zip(left).zip(right) {
+        let line = if left == right {
+            left
+        } else if left == base {
+            used_right = true;
+            right
+        } else if right == base {
+            used_left = true;
+            left
+        } else {
+            return None;
+        };
+        result.push_str(line);
     }
-    Ok(())
+    (used_left && used_right).then_some(result)
 }
 
-fn read_checked(root: &Path, path: &str) -> Result<(PathBuf, String, fs::Permissions), String> {
-    if path.is_empty()
-        || path.contains([':', '\\', '\0'])
-        || path.split('/').any(|part| {
-            part.is_empty()
-                || part.ends_with([' ', '.'])
-                || part.eq_ignore_ascii_case(".git")
-                || !matches!(
-                    Path::new(part).components().next(),
-                    Some(std::path::Component::Normal(_))
-                )
-        })
-    {
-        return Err("Expected a file inside this worktree.".into());
+pub(super) fn suggestions(root: &Path, path: &str, text: &str) -> Option<Vec<Option<String>>> {
+    let versions = redgit::engine::conflict_inputs(root, path).ok()?;
+    let [base, ours, theirs] = versions
+        .each_ref()
+        .map(|v| v.split_inclusive('\n').collect::<Vec<_>>());
+    if base.len() != ours.len() || base.len() != theirs.len() {
+        return None;
     }
-    check_link(&root.symlink_metadata().map_err(|e| e.to_string())?)?;
-    let mut file = root.to_owned();
-    for segment in path.split('/') {
-        file.push(segment);
-        check_link(&file.symlink_metadata().map_err(|e| e.to_string())?)?;
+    let normalized = text.replace("\r\n", "\n");
+    let chunks = parse(&normalized).ok()?;
+    let mut extra = 0;
+    let mut results = Vec::new();
+    for h in chunks {
+        let left: Vec<_> = h.left.split_inclusive('\n').collect();
+        let right: Vec<_> = h.right.split_inclusive('\n').collect();
+        if left.len() != right.len() {
+            return None;
+        }
+        let start = h.line.checked_sub(1 + extra)?;
+        let range = start..start + left.len();
+        if ours.get(range.clone())? != left || theirs.get(range.clone())? != right {
+            return None;
+        }
+        extra += normalized[h.range].lines().count() - left.len();
+        results.push(combine(&base[range], &left, &right));
     }
-    let real = file.canonicalize().map_err(|e| e.to_string())?;
-    if !real.starts_with(root.canonicalize().map_err(|e| e.to_string())?) {
-        return Err("Cannot edit a file outside this worktree.".into());
-    }
-    let meta = real.metadata().map_err(|e| e.to_string())?;
-    if !meta.is_file() || meta.permissions().readonly() {
-        return Err("Expected a writable regular file.".into());
-    }
-    if meta.len() > MAX_TEXT as u64 {
-        return Err("Use an external editor for files over 2 MiB.".into());
-    }
-    let mut text = String::new();
-    fs::File::open(&real)
-        .map_err(|e| e.to_string())?
-        .take(MAX_TEXT as u64 + 1)
-        .read_to_string(&mut text)
-        .map_err(|_| "Expected a UTF-8 text file.".to_string())?;
-    if text.len() > MAX_TEXT || text.contains('\0') {
-        return Err("Expected a UTF-8 text file up to 2 MiB.".into());
-    }
-    Ok((real, text, meta.permissions()))
+    Some(results)
 }
 
 impl Resolver {
     pub(super) fn open(root: &Path, path: &str) -> Result<Self, String> {
-        let (_, original, _) = read_checked(root, path)?;
+        let (_, mut original, _) = read_checked(root, path)?;
         let chunks = parse(&original)?;
+        let review = chunks.is_empty().then(|| {
+            super::conflict_review::Review::begin(
+                root.into(),
+                path.into(),
+                std::mem::take(&mut original),
+            )
+        });
+        let suggestions = chunks
+            .iter()
+            .any(|h| h.left.lines().count() > 1 && h.right.lines().count() > 1)
+            .then(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (root, path, text) = (root.to_owned(), path.to_owned(), original.clone());
+                std::thread::spawn(move || {
+                    if let Some(values) = suggestions(&root, &path, &text) {
+                        let _ = tx.send(values);
+                    }
+                });
+                rx
+            });
         Ok(Self {
+            suggestions,
+            review,
             root: root.into(),
             path: path.into(),
             original,
@@ -281,13 +299,24 @@ impl Resolver {
         });
         ui.separator();
         if self.confirming {
-            ui.label("Replace this worktree file with the edited result? Review and stage the changes separately.");
+            ui.label(
+                "Save the edited result to the working folder? You can review it before staging.",
+            );
             ui.horizontal(|ui| {
                 if ui.button("Back to editor").clicked() {
                     self.confirming = false;
                 }
-                if ui.button("Replace file").clicked() {
+                let save_only = ui.button("Save only").clicked();
+                let review = ui.button("Save & review…").clicked();
+                if save_only || review {
                     match self.save() {
+                        Ok(()) if review => {
+                            self.confirming = false;
+                            match Self::open(&self.root, &self.path) {
+                                Ok(updated) => *self = updated,
+                                Err(e) => self.error = e,
+                            }
+                        }
                         Ok(()) => close = true,
                         Err(e) => {
                             self.error = e;
@@ -297,6 +326,20 @@ impl Resolver {
                 }
             });
             return close;
+        }
+        if let Some(rx) = &self.suggestions {
+            match rx.try_recv() {
+                Ok(suggestions) => {
+                    for (chunk, suggestion) in self.chunks.iter_mut().zip(suggestions) {
+                        chunk.combined = suggestion;
+                    }
+                    self.suggestions = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(60))
+                }
+                Err(_) => self.suggestions = None,
+            }
         }
         let all = self.chunks.len();
         let count = self.chunks.iter().filter(|v| v.resolved).count();
@@ -359,10 +402,14 @@ impl Resolver {
                 for (title, choice) in [
                     ("Accept left", 0),
                     ("Accept right", 1),
-                    ("Accept both", 2),
+                    ("Append both", 2),
                     ("Use base", 3),
                     ("Remove both", 4),
+                    ("Combine edits", 5),
                 ] {
+                    if choice == 5 && h.combined.is_none() {
+                        continue;
+                    }
                     if choice == 3 && h.base.is_none() {
                         continue;
                     }
@@ -372,6 +419,7 @@ impl Resolver {
                             1 => h.right.clone(),
                             2 => format!("{}{}", h.left, h.right),
                             3 => h.base.clone().unwrap_or_default(),
+                            5 => h.combined.clone().unwrap_or_default(),
                             _ => String::new(),
                         };
                         h.result = h.result.replace("\r\n", "\n");
@@ -425,12 +473,24 @@ impl Resolver {
                         Err(e) => self.error = e,
                     }
                 }
-                ui.weak("Save without staging");
+                ui.weak("Review before staging");
             });
         });
         close
     }
+    pub(super) fn take_resolution(&mut self, root: &Path) -> Option<Job> {
+        if root != self.root {
+            return None;
+        }
+        self.review.as_mut()?.submit.take()
+    }
+
     pub(super) fn show(&mut self, ctx: &Context) -> bool {
+        if let Some(review) = &mut self.review {
+            return super::Dialog::overlay(ctx, "Review conflict", 840., false, |ui| {
+                review.show(ui, ctx, &self.path)
+            });
+        }
         let closed = super::Dialog::overlay(ctx, "Resolve conflicts", 1050., false, |ui| {
             self.editor(ui, ctx)
         });
@@ -461,15 +521,31 @@ mod tests {
         assert_eq!(&file[h[0].range.clone()], DIFF3);
         assert_eq!(&file[h[1].range.clone()], SIMPLE);
         assert!(parse("<<<<<<< ONE\n=======\n").is_err());
-        assert!(parse("plain text").is_err());
+        assert!(parse("plain text").unwrap().is_empty());
+        assert!(parse("saved\n>>>>>>> incoming").is_err());
         assert!(parse(&format!("<<<<<<< HEAD\n{SIMPLE}=======\n>>>>>>> nested")).is_err());
     }
 
+    #[test]
+    fn combine_only_disjoint_line_edits() {
+        let base = ["skin: 0\n", "animation: 0\n"];
+        let local = ["skin: 1\n", "animation: 0\n"];
+        let remote = ["skin: 0\n", "animation: 2\n"];
+        assert_eq!(
+            combine(&base, &local, &remote).unwrap(),
+            "skin: 1\nanimation: 2\n"
+        );
+        assert!(combine(&base, &local, &["skin: 3\n", "animation: 2\n"]).is_none());
+        assert!(combine(&base, &local, &remote[..1]).is_none());
+        assert!(combine(&base, &base, &local).is_none());
+    }
     #[test]
     fn editor_fits_small_windows_even_with_long_code() {
         let ctx = Context::default();
         let original = SIMPLE.replace("left", &"word".repeat(500));
         let mut resolver = Resolver {
+            review: None,
+            suggestions: None,
             root: PathBuf::new(),
             path: "src/foo.txt".into(),
             chunks: parse(&original).unwrap(),

@@ -275,6 +275,9 @@ impl Job {
         if cancel.load(Ordering::Acquire) {
             return Err("Stopped before starting.".into());
         }
+        if let Some(resolution) = &self.resolution {
+            resolution.verify(dir)?;
+        }
         if let Some(files) = &self.cleanup {
             files.verify(dir)?;
         }
@@ -329,6 +332,23 @@ impl Job {
             Step::cmd(&["stash", "apply", "--index", &sha]).run(
                 dir,env,cancel,&mut progress,&mut log,
             ).map_err(|error|format!("Could not fully restore your changes. The backup is in Stashes ({}).\n\n{error}",&sha[..10]))?;
+        }
+        // Pull can exit successfully even when applying its autostash
+        // left unresolved entries. Do not tell the user the work is done.
+        if self.title == "Pull" {
+            let state = git(dir, env)
+                .args(["ls-files", "--unmerged", "-z"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !state.status.success() {
+                return Err(
+                    "The pull finished, but Git could not verify the index. Refresh Local Changes."
+                        .into(),
+                );
+            }
+            if !state.stdout.is_empty() {
+                return Err("Pull updated the branch but left unmerged files while restoring local changes. Review them in Local Changes before pulling again.".into());
+            }
         }
         if log.is_empty() {
             Ok(format!("{} completed", self.title))

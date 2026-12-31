@@ -38,9 +38,13 @@ fn primary(ui: &mut Ui, title: &str, fill: Color32) -> bool {
 
 fn error_window(ctx: &Context, tab: &mut Tab, p: Palette, pool: &Pool) -> bool {
     let (title, details) = tab.errors.split_once(" · ").unwrap_or(("Git", &tab.errors));
-    let conflict = details.contains("would be overwritten by")
+    let conflict = details.contains("unmerged files")
+        || details.contains("unresolved conflict")
+        || details.contains("would be overwritten by")
         || details.contains("would be lost by checkout");
-    let action = if title == "Git" {
+    let action = if title == "Pull" && details.starts_with("Pull updated the branch") {
+        "Pull needs attention".to_string()
+    } else if title == "Git" {
         "Git operation failed".to_string()
     } else {
         format!("{title} failed")
@@ -59,7 +63,9 @@ fn error_window(ctx: &Context, tab: &mut Tab, p: Palette, pool: &Pool) -> bool {
                 ui.add(Label::new(RichText::new(&tab.name).color(p.muted)).truncate());
             }
         });
-        if conflict {
+        if details.contains("unmerged files") || details.contains("unresolved conflict") {
+            ui.label("Choose Resolve in Local Changes to finish the conflict.");
+        } else if conflict {
             ui.label("Git stopped to protect your files. Commit or stash your local changes, then try again.");
         }
         ui.add_space(3.);

@@ -188,6 +188,26 @@ pub fn root(repo: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(path.trim_end_matches(['\n', '\r'])))
 }
 
+pub fn conflict_inputs(repo: &Path, path: &str) -> Result<[String; 3]> {
+    path_arg(path)?;
+    let side = |n: u8| -> Result<String> {
+        let data = preview(repo, &["cat-file", "blob", &format!(":{n}:{path}")], false)?;
+        if data.len() > 2 * 1024 * 1024
+            || data.contains('\u{fffd}')
+            || data.starts_with("Binary file (")
+        {
+            return Err("Cannot combine a large or binary file.".into());
+        }
+        Ok(data.replace("\r\n", "\n"))
+    };
+    Ok([side(1)?, side(2)?, side(3)?])
+}
+
+pub(crate) fn unmerged(repo: &Path, path: &str) -> Result<Vec<u8>> {
+    path_arg(path)?;
+    run(repo, &["ls-files", "--unmerged", "-z", "--", path])
+}
+
 pub fn status(repo: &Path) -> Result<Vec<Change>> {
     let data = text(
         repo,
@@ -717,6 +737,8 @@ pub fn diff(repo: &Path, mode: &str, sha: &str, path: &str, old: &str) -> Result
                 "--root",
             ]
         }
+        "ours" => vec!["diff", "--ours"],
+        "theirs" => vec!["diff", "--theirs"],
         "staged" => vec!["diff", "--cached"],
         "unstaged" => vec!["diff"],
         "untracked" => {
