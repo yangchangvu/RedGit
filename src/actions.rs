@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod branch_picker;
+mod cleanup;
 mod clone;
+pub use cleanup::Cleanup;
 mod commands;
 mod dialog;
 #[cfg(test)]
@@ -68,6 +70,7 @@ pub struct Dialog {
     choice: usize,
     flags: [bool; 4],
     stash: Option<stash::Target>,
+    cleanup: Option<Cleanup>,
     dirty_changes: usize,
     focus: bool,
     error: String,
@@ -151,6 +154,17 @@ impl Dialog {
             choice: 0,
             flags,
             stash: None,
+            cleanup: match action {
+                Discard => Some(Cleanup {
+                    tracked: vec![target.into()],
+                    ..Default::default()
+                }),
+                DeleteFile => Some(Cleanup {
+                    untracked: vec![target.into()],
+                    ..Default::default()
+                }),
+                _ => None,
+            },
             dirty_changes: 0,
             focus: true,
             error: String::new(),
@@ -191,6 +205,7 @@ pub struct Job {
     pub title: String,
     pub open: Option<PathBuf>,
     steps: Vec<Step>,
+    cleanup: Option<Cleanup>,
     restore_stash: bool,
     expected_branch: Option<String>,
     match_target: Option<(String, String)>,

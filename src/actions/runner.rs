@@ -275,6 +275,9 @@ impl Job {
         if cancel.load(Ordering::Acquire) {
             return Err("Stopped before starting.".into());
         }
+        if let Some(files) = &self.cleanup {
+            files.verify(dir)?;
+        }
         if let Some(branch) = &self.expected_branch {
             let current = git(dir, env)
                 .args(["symbolic-ref", "--quiet", "HEAD"])
@@ -352,10 +355,9 @@ impl Step {
             return Err("Stopped before the next step. Check the repository status.".into());
         }
         if self.args.first().is_some_and(|v| v == "clean")
-            && let Some(path) = self.args.last()
-            && dir.join(path).is_dir()
+            && self.args.iter().skip(3).any(|path| dir.join(path).is_dir())
         {
-            return Err("Only single untracked files may be deleted.".into());
+            return Err("Only individual untracked files may be deleted.".into());
         }
         if self.args.first().is_some_and(|v| v == "archive")
             && let Some(path) = self.args.get(3)

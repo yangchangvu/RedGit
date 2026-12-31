@@ -521,3 +521,102 @@ fn stash_actions_keep_identity_and_export_complete_patch() {
     r.run(job(Action::StashDrop, 0, ""));
     assert_eq!(refs(&r.dir).unwrap().stashes[0].stash_label(), "second");
 }
+
+#[test]
+fn mixed_cleanup_targets_only_confirmed_files_and_preserves_the_index() {
+    let r = Scratch::new();
+    let path = |p: &str| r.dir.join(p);
+    fs::create_dir_all(path("assets/ui")).unwrap();
+    fs::write(path("assets/ui/menu.txt"), "base").unwrap();
+    fs::write(path("assets/title.txt"), "keep").unwrap();
+    r.git(&["add", "assets"]);
+    r.git(&["commit", "-qm", "initial"]);
+    fs::write(path("assets/ui/menu.txt"), "staged").unwrap();
+    r.git(&["add", "assets/ui/menu.txt"]);
+    fs::write(path("assets/ui/menu.txt"), "unstaged").unwrap();
+    fs::remove_file(path("assets/title.txt")).unwrap();
+    for p in [
+        "assets/ui/[2].png",
+        "assets/ui/2.png",
+        "assets/ui/[2].png.meta",
+        "-file with spaces",
+    ] {
+        fs::write(path(p), "new").unwrap();
+    }
+    let cleanup = Cleanup {
+        tracked: vec!["assets/ui/menu.txt".into(), "assets/title.txt".into()],
+        untracked: vec![
+            "assets/ui/[2].png".into(),
+            "assets/ui/[2].png.meta".into(),
+            "-file with spaces".into(),
+        ],
+    };
+    let job = Dialog::cleanup(cleanup).build().unwrap();
+    fs::write(path("assets/new.txt"), "arrived after confirmation").unwrap();
+    r.run(job);
+    assert_eq!(
+        fs::read_to_string(path("assets/ui/menu.txt")).unwrap(),
+        "staged"
+    );
+    assert_eq!(r.git(&["show", ":assets/ui/menu.txt"]), "staged");
+    assert_eq!(
+        fs::read_to_string(path("assets/title.txt")).unwrap(),
+        "keep"
+    );
+    assert!(path("assets/new.txt").exists());
+    assert!(path("assets/ui/2.png").exists());
+    for p in [
+        "assets/ui/[2].png",
+        "assets/ui/[2].png.meta",
+        "-file with spaces",
+    ] {
+        assert!(!path(p).exists());
+    }
+}
+
+#[test]
+fn cleanup_rejects_stale_selection_before_any_write() {
+    let r = Scratch::new();
+    fs::write(r.dir.join("draft"), "draft").unwrap();
+    fs::write(r.dir.join("other"), "new").unwrap();
+    let job = Dialog::cleanup(Cleanup {
+        tracked: vec![],
+        untracked: vec!["draft".into(), "other".into()],
+    })
+    .build()
+    .unwrap();
+    r.git(&["add", "other"]);
+    assert!(
+        job.run(&r.dir, &AtomicBool::new(false), |_| {}, &r.env)
+            .is_err()
+    );
+    assert!(r.dir.join("draft").exists());
+    assert!(r.dir.join("other").exists());
+}
+
+#[test]
+fn long_cleanup_splits_without_expanding_directories() {
+    let untracked: Vec<_> = (0..2000)
+        .map(|i| format!("a long path/example/{i:04}.png"))
+        .collect();
+    let job = Dialog::cleanup(Cleanup {
+        tracked: vec![],
+        untracked: untracked.clone(),
+    })
+    .build()
+    .unwrap();
+    assert!(job.steps.len() > 1);
+    let mut actual = vec![];
+    for step in job.steps {
+        assert_eq!(&step.args[..3], ["clean", "-f", "--"]);
+        assert!(
+            step.args[3..]
+                .iter()
+                .map(|p| p.encode_utf16().count() + 3)
+                .sum::<usize>()
+                <= 24000
+        );
+        actual.extend(step.args.into_iter().skip(3));
+    }
+    assert_eq!(untracked, actual);
+}

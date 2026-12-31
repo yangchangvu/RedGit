@@ -303,20 +303,68 @@ fn header_icon(ui: &mut Ui, action: Action) {
     use Action::*;
     if !matches!(
         action,
-        Fetch | Pull | Push | Stash | Branch | Clone | Checkout | GetBranch
+        Fetch
+            | Pull
+            | Push
+            | Stash
+            | Branch
+            | Clone
+            | Checkout
+            | GetBranch
+            | Discard
+            | DeleteFile
+            | DeleteBranch
+            | DeleteTag
+            | StashDrop
     ) {
         return;
     }
     let (r, _) = ui.allocate_exact_size(vec2(30., 30.), egui::Sense::hover());
-    let color = ui.visuals().hyperlink_color;
+    let color = if matches!(
+        action,
+        Discard | DeleteFile | DeleteBranch | DeleteTag | StashDrop
+    ) {
+        if ui.visuals().dark_mode {
+            Color32::from_rgb(255, 139, 136)
+        } else {
+            Color32::from_rgb(184, 49, 57)
+        }
+    } else {
+        ui.visuals().hyperlink_color
+    };
     let p = ui.painter();
-    p.rect_filled(r, 7, color.gamma_multiply(0.12));
+    p.rect_filled(r, 5, color.gamma_multiply(0.12));
     let pt = |x: f32, y: f32| r.center() + vec2(x, y);
     let stroke = Stroke::new(1.65_f32, color);
     let line = |x, y, v, w| {
         p.line_segment([pt(x, y), pt(v, w)], stroke);
     };
     match action {
+        DeleteFile | DeleteBranch | DeleteTag | StashDrop => {
+            line(-7., -5., 7., -5.);
+            line(-2., -7.5, 2., -7.5);
+            line(-5., -5., -4., 7.);
+            line(5., -5., 4., 7.);
+            line(-4., 7., 4., 7.);
+            for x in [-1.6, 1.6] {
+                line(x, -1.5, x, 3.5);
+            }
+        }
+        Discard => {
+            line(-7., -3., -2., -8.);
+            line(-7., -3., -2., 2.);
+            p.add(Shape::line(
+                vec![
+                    pt(-7., -3.),
+                    pt(2., -3.),
+                    pt(6., 0.),
+                    pt(6., 4.),
+                    pt(3., 7.),
+                    pt(-2., 7.),
+                ],
+                stroke,
+            ));
+        }
         Branch | Checkout | GetBranch => {
             line(-5., -5., -5., 5.);
             line(-5., 3., 5., -2.);
@@ -388,7 +436,10 @@ impl Dialog {
             1.
         };
         let screen = ctx.content_rect();
-        let label = self.action.label();
+        let label = self
+            .cleanup
+            .as_ref()
+            .map_or_else(|| self.action.label(), Cleanup::title);
         let id = Id::new(("redgit_git_dialog", label, owner));
         let area = egui::Modal::default_area(id)
             .default_size(vec2(500., ctx.content_rect().height() - 34.))
@@ -432,7 +483,7 @@ impl Dialog {
                     ui.set_opacity(1.);
                 }
                 let width = match self.action {
-                    Action::Clone => 494_f32,
+                    Action::Clone | Action::DeleteFile | Action::Discard => 494_f32,
                     Action::Push
                     | Action::Fetch
                     | Action::Pull
@@ -499,7 +550,14 @@ impl Dialog {
                         )
                     };
                     let button = egui::Button::new(
-                        RichText::new(if matching {
+                        RichText::new(if let Some(files) = &self.cleanup {
+                            files.verb()
+                        } else if matches!(
+                            self.action,
+                            Action::StashDrop | Action::DeleteBranch | Action::DeleteTag
+                        ) {
+                            "Delete"
+                        } else if matching {
                             "Match remote"
                         } else if self.action == Action::GetBranch {
                             "Fetch & switch"
@@ -538,6 +596,15 @@ impl Dialog {
                     if cancel_resp.clicked() {
                         self.closed = true;
                     }
+                    if self.confirmation() && ui.available_width() > 148. {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new("Enter to confirm  ·  Esc to cancel")
+                                    .size(11.)
+                                    .weak(),
+                            );
+                        });
+                    }
                 });
                 if !sizing && !click_while_moving {
                     focus = false;
@@ -553,7 +620,7 @@ impl Dialog {
             && modal.is_top_modal
             && !popup_open
             && !egui::Popup::is_any_open(ctx)
-            && !self.destructive()
+            && (!self.destructive() || self.confirmation())
             && !missing_remote
             && !self.refs.handled
             && !self.destination.consumed_enter
@@ -622,6 +689,16 @@ impl Dialog {
         job
     }
 
+    fn confirmation(&self) -> bool {
+        matches!(
+            self.action,
+            Action::DeleteFile
+                | Action::Discard
+                | Action::StashDrop
+                | Action::DeleteTag
+                | Action::DeleteBranch
+        )
+    }
     fn destructive(&self) -> bool {
         use Action::*;
         matches!(
@@ -867,17 +944,16 @@ impl Dialog {
                     }
                 }
             }
-            Discard | DeleteFile | Ours | Theirs => {
+            Discard | DeleteFile => {
+                if let Some(files) = &self.cleanup {
+                    files.show(ui)
+                }
+            }
+            Ours | Theirs => {
                 ui.strong(&self.target);
                 warning(
                     ui,
-                    match op {
-                        Discard => "Unstaged changes will be lost. Staged changes will remain.",
-                        DeleteFile => "This untracked file will be deleted permanently.",
-                        _ => {
-                            "Replace the working file with this side and mark it resolved. During a rebase, ours is the base branch."
-                        }
-                    },
+                    "Replace the working file with this side and mark it resolved. During a rebase, ours is the base branch.",
                 );
             }
             AddRemote | EditRemote | RemoveRemote => {
@@ -1478,11 +1554,61 @@ mod motion_tests {
     }
 
     #[test]
-    fn enter_does_not_bypass_destructive_or_invalid_forms() {
-        for mut dialog in [
-            action(Action::Branch),
-            Dialog::new(Action::DeleteFile, "scratch.txt", "main", &[]),
-        ] {
+    fn enter_confirms_exactly_one_cleanup_escape_cancels() {
+        for (tracked, untracked) in [(0, 3), (3, 0), (2, 2)] {
+            let files = Cleanup {
+                tracked: (0..tracked)
+                    .map(|i| format!("folder/file{i}.txt"))
+                    .collect(),
+                untracked: (0..untracked)
+                    .map(|i| format!("new/asset{i}.png"))
+                    .collect(),
+            };
+            for motion in [false, true] {
+                let mut d = Dialog::cleanup(files.clone());
+                let ctx = Context::default();
+                assert!(
+                    open(&ctx, &mut d, 0., motion, Some(key(Key::Enter)))
+                        .1
+                        .is_none()
+                );
+                let mut release = key(Key::Enter);
+                if let Event::Key { pressed, .. } = &mut release {
+                    *pressed = false;
+                }
+                let (frame, _) = open(&ctx, &mut d, 0.3, motion, Some(release));
+                let _ = footer(&frame, files.verb());
+                let job = open(&ctx, &mut d, 0.4, motion, Some(key(Key::Enter)))
+                    .1
+                    .unwrap();
+                let actual = job.cleanup.unwrap();
+                assert_eq!(actual.tracked, files.tracked);
+                assert_eq!(actual.untracked, files.untracked);
+                assert!(d.closed);
+                assert!(
+                    open(&ctx, &mut d, 0.5, motion, Some(key(Key::Enter)))
+                        .1
+                        .is_none()
+                );
+                let mut cancel = Dialog::cleanup(files.clone());
+                open(&ctx, &mut cancel, 0.6, motion, None);
+                assert!(
+                    open(&ctx, &mut cancel, 0.9, motion, Some(key(Key::Escape)))
+                        .1
+                        .is_none()
+                );
+                assert!(cancel.closed);
+            }
+        }
+    }
+
+    #[test]
+    fn enter_does_not_bypass_reset_or_invalid_forms() {
+        for mut dialog in [action(Action::Branch), {
+            let mut d = action(Action::Reset);
+            d.choice = 2;
+            d
+        }] {
             let ctx = Context::default();
             open(&ctx, &mut dialog, 0., true, None);
             open(&ctx, &mut dialog, 0.2, true, None);

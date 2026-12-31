@@ -318,28 +318,25 @@ impl Dialog {
             StashBranch | StashPop | StashApply | StashDrop | StashRename | StashPatch => {
                 return self.stash_job();
             }
-            Discard | DeleteFile | Ours | Theirs => {
+            Discard | DeleteFile => {
+                return self.cleanup.as_ref().ok_or("No files selected.")?.job();
+            }
+            Ours | Theirs => {
                 let file = &self.target;
                 if !valid_path(file) {
                     return Err("Select a file inside this repository.".into());
                 }
-                match self.action {
-                    Discard => return Ok(Job::discard(vec![file.clone()])),
-                    DeleteFile => cmd(&["clean", "-f", "--", file]),
-                    _ => {
-                        more.push(Job::stage(vec![file.clone()], true).steps.remove(0));
-                        cmd(&[
-                            "restore",
-                            if self.action == Ours {
-                                "--ours"
-                            } else {
-                                "--theirs"
-                            },
-                            "--",
-                            file,
-                        ])
-                    }
-                }
+                more.push(Job::stage(vec![file.clone()], true).steps.remove(0));
+                cmd(&[
+                    "restore",
+                    if self.action == Ours {
+                        "--ours"
+                    } else {
+                        "--theirs"
+                    },
+                    "--",
+                    file,
+                ])
             }
             AddRemote => cmd(&[
                 "remote",
