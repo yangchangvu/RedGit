@@ -78,7 +78,18 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.22 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.24 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          ### Thay đổi từ v0.2.22
+
+          - Bấm biểu tượng tải xuống cạnh **Remotes** hoặc vào **Repository → Get remote branch** để tìm nhánh mới. Chọn **Fetch & switch** để lấy nhánh về, tạo nhánh local theo dõi và chuyển sang dùng ngay. Nếu nhánh đã được theo dõi, RedGit giữ nguyên các commit local. Dùng **Pull** khi cần tích hợp thay đổi.
+          - Khi có file sửa dở, bạn có thể chọn stash trước khi chuyển nhánh. RedGit giữ bản dự phòng trong **Stashes** sau khi áp dụng lại thay đổi. Đã sửa lỗi khôi phục file chưa được Git theo dõi trên Windows.
+          - Hộp thoại lỗi Git có **Copy details**, **OK** và lối tắt **Local Changes** khi có nguy cơ ghi đè file.
+          - Sửa lỗi thanh cuộn nhấp nháy khi chuyển từ diff dài sang diff ngắn.
+          - Xem video, âm thanh, GIF, BMP và WebP ngay trong RedGit. Dùng **Before** và **After** để đổi phiên bản. Video và âm thanh dùng codec Windows, giới hạn 64 MiB. GIF giới hạn 24 MiB và 4 triệu pixel mỗi khung.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.22 ]]; then
             cat >> "$notes" <<'CHANGES'
           ### Thay đổi từ v0.2.21
 
