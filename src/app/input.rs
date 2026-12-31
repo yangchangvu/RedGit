@@ -510,7 +510,6 @@ pub(super) fn launch(action: &Cmd, root: &Path) -> Result<(), String> {
     use std::env;
     #[cfg(windows)]
     let mut command = {
-        use std::os::windows::process::CommandExt;
         let windows =
             PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()));
         match action {
@@ -519,11 +518,7 @@ pub(super) fn launch(action: &Cmd, root: &Path) -> Result<(), String> {
                 cmd.arg(root);
                 cmd
             }
-            Cmd::Console => {
-                let mut cmd = Command::new(windows.join("System32/cmd.exe"));
-                cmd.arg("/d").creation_flags(0x10);
-                cmd
-            }
+            Cmd::Console => return super::console::open(&windows, root),
             Cmd::Editor => {
                 let code = [
                     ("LOCALAPPDATA", "Programs/Microsoft VS Code/Code.exe"),

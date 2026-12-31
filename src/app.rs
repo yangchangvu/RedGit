@@ -19,6 +19,8 @@ use std::{
 };
 mod chrome;
 mod compose;
+#[cfg(windows)]
+mod console;
 mod files;
 mod graph;
 mod history;
