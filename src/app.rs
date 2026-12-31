@@ -143,7 +143,6 @@ impl Tab {
         }
         self.network_settle = None;
         self.check_tips = false;
-        self.errors.clear();
         if !self.pending[1] {
             self.read(pool, Read::Status);
         }
@@ -892,7 +891,9 @@ impl App {
                                 tab.failed_diff = e
                             } else {
                                 tab.failed = i == 0;
-                                tab.errors = e;
+                                if tab.errors.is_empty() {
+                                    tab.errors = e;
+                                }
                             }
                         }
                     }
@@ -938,6 +939,7 @@ impl App {
                         Ok(s) => s,
                         Err(e) => {
                             t.errors = format!("{title} · {e}");
+                            ctx.request_repaint();
                             e
                         }
                     };
@@ -984,10 +986,7 @@ impl App {
                             t.read(&self.pool, Read::Status)
                         }
                     } else {
-                        // Keep any error from the just-finished operation visible.
-                        let error = std::mem::take(&mut t.errors);
                         t.refresh(&self.pool);
-                        t.errors = error;
                     }
                     let network = t.activity.network();
                     if ok && let Some(p) = path {
@@ -1102,46 +1101,6 @@ impl App {
             r.width() - 12.,
             r.height() - 119.,
         );
-        if !self.tabs[self.active].errors.is_empty() {
-            let t = &mut self.tabs[self.active];
-            let err = box_at(area.left(), area.top(), area.width(), 31.);
-            ui.painter().rect_filled(err, 4, p.bg);
-            let single = t.errors.replace(['\n', '\r'], "  ");
-            clipped(
-                ui,
-                box_at(err.left() + 8., err.top(), err.width() - 79., 31.),
-                &single,
-                p.red,
-                false,
-            );
-            ui.interact(
-                err.shrink2(vec2(75., 0.)),
-                ui.id().with("error"),
-                Sense::hover(),
-            )
-            .on_hover_text(&t.errors);
-            if glyph_button(
-                ui,
-                box_at(err.right() - 56., err.top() + 3., 24., 24.),
-                "copy",
-                "\u{e8c8}",
-                "Copy error",
-                p,
-            ) {
-                ui.ctx().copy_text(t.errors.clone())
-            }
-            if glyph_button(
-                ui,
-                box_at(err.right() - 29., err.top() + 3., 24., 24.),
-                "dismiss",
-                "\u{e711}",
-                "Dismiss",
-                p,
-            ) {
-                t.errors.clear()
-            }
-            area.min.y += 37.;
-        }
         if !self.tabs[self.active].ready {
             if self.tabs[self.active].pending[0] {
                 surface(ui, area, p.bg, "start", |ui| {
@@ -1400,7 +1359,8 @@ impl eframe::App for App {
         let modal = self.resolver.is_some()
             || self.popup.is_some()
             || self.dialog.is_some()
-            || self.confirm.is_some();
+            || self.confirm.is_some()
+            || !self.tabs[self.active].errors.is_empty();
         if !modal {
             self.shortcuts(ctx);
             ctx.input(|i| {

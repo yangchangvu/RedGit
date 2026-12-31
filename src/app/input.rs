@@ -49,6 +49,9 @@ impl Tab {
 
 impl App {
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
+        if !self.tabs[self.active].errors.is_empty() {
+            return;
+        }
         if egui::Popup::is_any_open(ctx) {
             return;
         }
@@ -233,7 +236,7 @@ impl App {
             return;
         }
         if t.changes.iter().any(|c| c.conflict) {
-            self.toast("Resolve and stage conflicted files before committing.");
+            t.errors = "Resolve and stage conflicted files before committing.".into();
             return;
         }
         let paths = if stage_visible {
@@ -306,6 +309,7 @@ impl App {
                 || self.popup.is_some()
                 || self.dialog.is_some()
                 || self.confirm.is_some()
+                || !self.tabs[self.active].errors.is_empty()
             {
                 break;
             }
@@ -326,7 +330,7 @@ impl App {
                         self.manager.refresh = true;
                         self.toast(format!("Added {count} repositories from Fork to Recent."))
                     }
-                    Err(e) => self.toast(e),
+                    Err(e) => t.errors = e,
                 },
                 Cmd::Activate(i) => self.activate_tab(i),
                 Cmd::Close(i) => self.close_repo_tab(i),
@@ -402,7 +406,7 @@ impl App {
                     if t.ready && !t.busy() {
                         match super::resolve::Resolver::open(&t.root, &path) {
                             Ok(r) => self.resolver = Some(r),
-                            Err(e) => self.toast(e),
+                            Err(e) => t.errors = e,
                         }
                     }
                 }
@@ -424,7 +428,7 @@ impl App {
                     if t.ready
                         && let Err(err) = launch(&cmd, &t.root)
                     {
-                        self.toast(err);
+                        t.errors = err;
                     }
                 }
                 Cmd::FileHistory(path) => {

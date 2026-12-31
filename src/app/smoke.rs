@@ -1132,3 +1132,62 @@ fn quick_launch_recovers_from_a_short_cached_popup() {
         assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text()=="Commands" && s.clip_rect.contains(t.pos))));
     }
 }
+
+#[test]
+fn git_error_stays_with_its_tab_and_requires_acknowledgement() {
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![], None);
+    crate::style::setup(&ctx, false, false);
+    app.cfg.motion = false;
+    app.tabs[0].ready = true;
+    app.tabs[0].name = "Sandbox".into();
+    let message = "Create branch · error: Your local changes would be overwritten by checkout:\n    scene.tscn\nAborting";
+    app.tabs[0].errors = message.into();
+    let draw = |app: &mut App, events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(box_at(0., 0., 960., 600.)),
+                ..Default::default()
+            },
+            |ctx| app.windows(ctx),
+        )
+    };
+    let enter = || Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    draw(&mut app, vec![enter()]);
+    assert_eq!(app.tabs[0].errors, message);
+    let out = draw(&mut app, vec![]);
+    let labels = out
+        .shapes
+        .iter()
+        .filter_map(|s| {
+            if let Shape::Text(t) = &s.shape {
+                Some(t.galley.text())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    for label in [
+        "Git error",
+        "Create branch failed",
+        "Copy details",
+        "Local Changes",
+        "OK",
+    ] {
+        assert!(labels.contains(&label), "{labels:?}");
+    }
+    assert!(labels.iter().any(|s| s.contains("\n    scene.tscn")));
+    app.cmds.push(Cmd::Action(Action::Pull, String::new()));
+    app.dispatch(&ctx);
+    assert!(app.dialog.is_none());
+    draw(&mut app, vec![enter()]);
+    assert!(app.tabs[0].errors.is_empty());
+}

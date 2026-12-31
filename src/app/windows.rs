@@ -36,6 +36,77 @@ fn primary(ui: &mut Ui, title: &str, fill: Color32) -> bool {
     resp.clicked()
 }
 
+fn error_window(ctx: &Context, tab: &mut Tab, p: Palette, pool: &Pool) -> bool {
+    let (title, details) = tab.errors.split_once(" · ").unwrap_or(("Git", &tab.errors));
+    let conflict = details.contains("would be overwritten by")
+        || details.contains("would be lost by checkout");
+    let action = if title == "Git" {
+        "Git operation failed".to_string()
+    } else {
+        format!("{title} failed")
+    };
+    let mut local = false;
+    let id = Id::new(("git_error", tab.id));
+    let first = ctx.data_mut(|d| {
+        let new = d.get_temp::<bool>(id).is_none();
+        d.insert_temp(id, true);
+        new
+    });
+    let close = Dialog::overlay(ctx, "Git error", 520., false, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&action).strong().color(p.red));
+            if !tab.name.is_empty() {
+                ui.add(Label::new(RichText::new(&tab.name).color(p.muted)).truncate());
+            }
+        });
+        if conflict {
+            ui.label("Git stopped to protect your files. Commit or stash your local changes, then try again.");
+        }
+        ui.add_space(3.);
+        Frame::NONE
+            .fill(p.input)
+            .corner_radius(4)
+            .inner_margin(9)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ScrollArea::vertical()
+                    .id_salt(id)
+                    .max_height((ctx.content_rect().height() - 315.).clamp(84., 285.))
+                    .show(ui, |ui| {
+                        ui.add(
+                            Label::new(RichText::new(details).monospace().size(12.))
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
+            });
+        ui.add_space(4.);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let ok = primary(ui, "OK", rgb(0x196bbc));
+            if ui.button("Copy details").clicked() {
+                ctx.copy_text(tab.errors.clone());
+            }
+            if conflict && tab.ready {
+                local = ui.button("Local Changes").clicked();
+            }
+            ok || local
+        })
+        .inner
+            || (!first
+                && ui.input_mut(|i| {
+                    i.consume_key(Modifiers::NONE, Key::Enter)
+                        || i.consume_key(Modifiers::NONE, Key::Escape)
+                }))
+    });
+    if close {
+        ctx.data_mut(|d| d.remove::<bool>(id));
+    }
+    if local {
+        tab.switch(pool, Page::Local);
+    }
+    close
+}
+
 fn done(ui: &mut Ui) -> bool {
     ui.add_space(3.);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -106,6 +177,11 @@ impl App {
             return;
         }
         let Some(view) = self.popup else {
+            let tab = &mut self.tabs[self.active];
+            if !tab.errors.is_empty() && error_window(ctx, tab, self.palette, &self.pool) {
+                tab.errors.clear();
+                ctx.request_repaint();
+            }
             return;
         };
         if view == Popup::Quick {
