@@ -23,8 +23,11 @@ impl Local {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let parent =
-            std::env::temp_dir().join(format!("redgit network {}-{stamp}", std::process::id()));
+        let parent = std::env::temp_dir().join(format!(
+            "redgit network {}-{:?}-{stamp}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         fs::create_dir(&parent).unwrap();
         let origin = parent.join("origin");
         let work = parent.join("work");
@@ -427,5 +430,89 @@ fn match_refuses_collision_even_when_local_file_is_ignored() {
     assert_eq!(
         fs::read_to_string(pair.work.join("settings")).unwrap(),
         "my settings"
+    );
+}
+
+#[test]
+fn remote_branch_discovery_fetch_switch_and_existing_tracking() {
+    let pair = Local::new();
+    let new = "team/new-scene";
+    pair.git(&pair.origin, &["switch", "-c", new]);
+    pair.add(&pair.origin, "new scene");
+    let refs = crate::engine::refs(&pair.work).unwrap();
+    assert!(!refs.remote_branches.iter().any(|s| s.ends_with(new)));
+    let names = remote::list(&pair.work, "origin", &pair.env, &AtomicBool::new(false)).unwrap();
+    assert!(names.iter().any(|s| s == new));
+    assert_eq!(pair.git(&pair.work, &["branch", "--show-current"]), "main");
+    let mut d = dialog(Action::GetBranch, "main", "origin/team/new-scene");
+    d.attach_refs(&refs, false);
+    d.bind_remote_list(&pair.work, pair.env.clone());
+    pair.run(&d).unwrap();
+    assert_eq!(pair.git(&pair.work, &["branch", "--show-current"]), new);
+    assert_eq!(
+        pair.git(&pair.work, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        "origin/team/new-scene"
+    );
+    assert_eq!(pair.rev(&pair.work, "HEAD"), pair.rev(&pair.origin, "HEAD"));
+    pair.git(&pair.work, &["switch", "main"]);
+    let previous = pair.rev(&pair.work, new);
+    pair.add(&pair.origin, "newer");
+    d.attach_refs(&crate::engine::refs(&pair.work).unwrap(), false);
+    pair.run(&d).unwrap();
+    assert_eq!(pair.rev(&pair.work, "HEAD"), previous);
+    assert_ne!(pair.rev(&pair.work, "@{upstream}"), previous);
+}
+
+#[test]
+fn remote_branch_protects_edits_and_does_not_stash_on_fetch_failure() {
+    let pair = Local::new();
+    pair.git(&pair.origin, &["switch", "-c", "scene"]);
+    fs::write(pair.origin.join("base"), "remote").unwrap();
+    pair.git(&pair.origin, &["commit", "-am", "remote"]);
+    fs::write(pair.work.join("base"), "local").unwrap();
+    let mut d = dialog(Action::GetBranch, "main", "scene").with_dirty_changes(1);
+    d.attach_refs(&crate::engine::refs(&pair.work).unwrap(), false);
+    let failure = pair.run(&d).unwrap_err();
+    assert!(failure.contains("base"), "{failure}");
+    assert_eq!(pair.git(&pair.work, &["branch", "--show-current"]), "main");
+    d.flags[1] = true;
+    d.target = "no-such-branch".into();
+    assert!(pair.run(&d).is_err());
+    assert!(pair.git(&pair.work, &["stash", "list"]).is_empty());
+    assert_eq!(fs::read_to_string(pair.work.join("base")).unwrap(), "local");
+    d.name = "main".into();
+    d.target = "scene".into();
+    assert!(d.build().is_err());
+    for invalid in [
+        "--all",
+        "foo:main",
+        "refs/tags/v1",
+        "*",
+        "HEAD",
+        "x..y",
+        "x\ny",
+    ] {
+        d.name.clear();
+        d.target = invalid.into();
+        assert!(d.build().is_err());
+    }
+}
+
+#[test]
+fn create_branch_can_stash_restore_and_keep_a_recovery_copy() {
+    let pair = Local::new();
+    fs::write(pair.work.join("draft"), "local").unwrap();
+    let mut d = dialog(Action::Branch, "main", "HEAD").with_dirty_changes(1);
+    d.name = "new".into();
+    d.flags[1] = true;
+    pair.run(&d).unwrap();
+    assert_eq!(pair.git(&pair.work, &["branch", "--show-current"]), "new");
+    assert_eq!(
+        fs::read_to_string(pair.work.join("draft")).unwrap(),
+        "local"
+    );
+    assert!(
+        pair.git(&pair.work, &["stash", "list"])
+            .contains("RedGit auto-stash")
     );
 }

@@ -303,7 +303,7 @@ fn header_icon(ui: &mut Ui, action: Action) {
     use Action::*;
     if !matches!(
         action,
-        Fetch | Pull | Push | Stash | Branch | Clone | Checkout
+        Fetch | Pull | Push | Stash | Branch | Clone | Checkout | GetBranch
     ) {
         return;
     }
@@ -317,7 +317,7 @@ fn header_icon(ui: &mut Ui, action: Action) {
         p.line_segment([pt(x, y), pt(v, w)], stroke);
     };
     match action {
-        Branch | Checkout => {
+        Branch | Checkout | GetBranch => {
             line(-5., -5., -5., 5.);
             line(-5., 3., 5., -2.);
             line(5., -2., 5., -5.);
@@ -398,8 +398,10 @@ impl Dialog {
         let painter = ctx.layer_painter(layer);
         let scrim = painter.add(Shape::Noop);
         let checking = self.destination.checking.is_some();
-        let missing_remote = matches!(self.action, Action::Fetch | Action::Pull | Action::Push)
-            && self.remotes.is_empty();
+        let missing_remote = matches!(
+            self.action,
+            Action::Fetch | Action::Pull | Action::Push | Action::GetBranch
+        ) && self.remotes.is_empty();
         self.refs.handled = false;
         let mut submit = false;
         let mut sizing = false;
@@ -431,7 +433,11 @@ impl Dialog {
                 }
                 let width = match self.action {
                     Action::Clone => 494_f32,
-                    Action::Push | Action::Fetch | Action::Pull | Action::Checkout => 464.,
+                    Action::Push
+                    | Action::Fetch
+                    | Action::Pull
+                    | Action::Checkout
+                    | Action::GetBranch => 464.,
                     _ => 420.,
                 };
                 ui.set_width(width.min((screen.width() - 72.).max(235.)));
@@ -493,9 +499,15 @@ impl Dialog {
                         )
                     };
                     let button = egui::Button::new(
-                        RichText::new(if matching { "Match remote" } else { label })
-                            .strong()
-                            .color(Color32::WHITE),
+                        RichText::new(if matching {
+                            "Match remote"
+                        } else if self.action == Action::GetBranch {
+                            "Fetch & switch"
+                        } else {
+                            label
+                        })
+                        .strong()
+                        .color(Color32::WHITE),
                     )
                     .fill(base)
                     .stroke(Stroke::NONE)
@@ -630,6 +642,25 @@ impl Dialog {
             || (matches!(self.action, Push | Fetch) && self.flags[2])
     }
 
+    fn remote_branch_link(&mut self, ui: &mut Ui) {
+        if !self.remotes.is_empty()
+            && ui
+                .link("Get remote branch…")
+                .on_hover_text("Fetch a branch from the remote and switch to it")
+                .clicked()
+        {
+            self.request_remote_branch = Some(
+                if self.action == Action::Fetch && !self.flags[3] && !self.target.trim().is_empty()
+                {
+                    format!("{}/{}", self.remote, self.target.trim())
+                } else {
+                    self.remote.clone()
+                },
+            );
+            self.closed = true;
+        }
+    }
+
     fn pick_remote(&mut self, ui: &mut Ui) {
         if self.remotes.is_empty() {
             warning(
@@ -665,7 +696,12 @@ impl Dialog {
                 );
                 field(ui, "Initial branch", &mut self.name, &mut self.focus);
             }
-            Fetch | Pull | Push => self.network_form(ui),
+            Fetch | Pull | Push | GetBranch => {
+                self.network_form(ui);
+                if matches!(op, Fetch | Pull) {
+                    self.remote_branch_link(ui);
+                }
+            }
             Branch | Tag => {
                 let tag = op == Tag;
                 field(
@@ -679,6 +715,13 @@ impl Dialog {
                     field(ui, "Annotation (optional)", &mut self.note, &mut self.focus);
                 } else {
                     ui.checkbox(&mut self.flags[0], "Check out new branch");
+                    if self.flags[0] && self.dirty_changes > 0 {
+                        ui.checkbox(
+                            &mut self.flags[1],
+                            "Stash and restore local changes after switching",
+                        );
+                    }
+                    self.remote_branch_link(ui);
                 }
             }
             Checkout => {

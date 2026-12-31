@@ -293,6 +293,7 @@ impl App {
                             Action::Push,
                             Action::Stash,
                             Action::Branch,
+                            Action::GetBranch,
                             Action::Tag,
                             Action::Checkout,
                             Action::Merge,

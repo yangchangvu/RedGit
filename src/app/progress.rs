@@ -110,6 +110,7 @@ impl Activity {
         matches!(
             self.title.as_str(),
             "Fetch"
+                | "Get remote branch"
                 | "Pull"
                 | "Push"
                 | "Match remote"

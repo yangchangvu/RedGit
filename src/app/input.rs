@@ -281,10 +281,19 @@ impl App {
             } else {
                 Dialog::new(action, target, &t.refs.branch, &t.refs.remotes)
             };
-        if action == Action::Checkout {
+        if matches!(
+            action,
+            Action::Checkout | Action::Branch | Action::GetBranch
+        ) {
             dialog = dialog.with_dirty_changes(t.changes.len());
         }
         dialog.attach_refs(&t.refs, target.is_empty());
+        if action == Action::GetBranch {
+            dialog.bind_remote_list(
+                &t.root,
+                t.profile.as_ref().map(Profile::env).unwrap_or_default(),
+            );
+        }
         dialog.bind_owner(t.id);
         self.dialog_anchor = match action {
             Action::Fetch => self.toolbar_buttons[0],

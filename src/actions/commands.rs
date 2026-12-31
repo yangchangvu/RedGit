@@ -186,6 +186,49 @@ impl Dialog {
                 s.push(&format!("refs/heads/{source}:refs/heads/{dest}"));
                 s
             }
+            GetBranch => {
+                let remote = self.remote()?;
+                let source = network_branch(&self.target, "remote branch")?;
+                let local = if self.name.trim().is_empty() {
+                    source
+                } else {
+                    network_branch(&self.name, "local branch")?
+                };
+                let short = format!("{remote}/{source}");
+                let reference = format!("refs/remotes/{short}");
+                let switch = if self.refs.local.iter().any(|name| name == local) {
+                    if self.refs.tracking.get(local) != Some(&short) {
+                        return Err(
+                            "That name belongs to a different local branch. Choose another name."
+                                .into(),
+                        );
+                    }
+                    if local == self.branch {
+                        return Err("Already on this branch. Use Pull to update it.".into());
+                    }
+                    cmd(&["switch", "--no-overwrite-ignore", "--no-guess", local])
+                } else {
+                    cmd(&[
+                        "switch",
+                        "--no-overwrite-ignore",
+                        "--track",
+                        "-c",
+                        local,
+                        &reference,
+                    ])
+                };
+                more.push(switch);
+                cmd(&[
+                    "fetch",
+                    "--progress",
+                    "--no-tags",
+                    "--no-prune",
+                    "--no-recurse-submodules",
+                    "--refmap=",
+                    remote,
+                    &format!("refs/heads/{source}:{reference}"),
+                ])
+            }
             Branch => {
                 let mut s = if a {
                     cmd(&["switch", "-c"])
@@ -201,24 +244,12 @@ impl Dialog {
                 let tracking = revision
                     .split_once('/')
                     .is_some_and(|(remote, _)| self.remotes.iter().any(|r| r == remote));
-                let switch = if a {
+                if a {
                     cmd(&["switch", "--detach", revision])
                 } else if tracking {
                     cmd(&["switch", "--track", revision])
                 } else {
                     cmd(&["switch", revision])
-                };
-                if b {
-                    more.push(switch);
-                    cmd(&[
-                        "stash",
-                        "push",
-                        "--include-untracked",
-                        "-m",
-                        "RedGit auto-stash before checkout",
-                    ])
-                } else {
-                    switch
                 }
             }
             RenameBranch => cmd(&["branch", "-m", target()?, branch()?]),
@@ -431,8 +462,22 @@ impl Dialog {
         };
         let mut job = Job::from_step(title, step);
         job.steps.extend(more);
-        job.restore_stash = (self.action == Stash && self.choice == 2)
-            || (self.action == Checkout && self.flags[1]);
+        let stash_before_switch =
+            b && (matches!(self.action, Checkout | GetBranch) || (self.action == Branch && a));
+        if stash_before_switch {
+            // Fetch must succeed before touching the working tree.
+            job.steps.insert(
+                job.steps.len() - 1,
+                cmd(&[
+                    "stash",
+                    "push",
+                    "--include-untracked",
+                    "-m",
+                    "RedGit auto-stash before checkout",
+                ]),
+            );
+        }
+        job.restore_stash = (self.action == Stash && self.choice == 2) || stash_before_switch;
         if self.action == Pull {
             job.expected_branch =
                 Some(network_branch(&self.branch, "checked-out branch")?.to_owned());

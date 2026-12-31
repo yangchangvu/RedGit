@@ -12,6 +12,7 @@ mod network_tests;
 mod options;
 mod rebase;
 pub use rebase::{RebaseEditor, rebase_helper};
+mod remote;
 mod runner;
 mod stash;
 mod sync;
@@ -32,7 +33,7 @@ macro_rules! actions {
 
 actions! {
     Fetch => "Fetch", Pull => "Pull", Push => "Push", Stash => "Stash",
-    Branch => "Create branch", Tag => "Create tag", Checkout => "Checkout",
+    Branch => "Create branch", GetBranch => "Get remote branch", Tag => "Create tag", Checkout => "Checkout",
     Merge => "Merge", Rebase => "Rebase", CherryPick => "Cherry-pick",
     Revert => "Revert commit", Reset => "Reset branch", Discard => "Discard changes",
     DeleteFile => "Delete untracked file", Ours => "Use ours", Theirs => "Use theirs",
@@ -54,6 +55,8 @@ pub struct Dialog {
     owner: Option<usize>,
     destination: clone::Destination,
     refs: options::Choices,
+    discovery: remote::RemoteList,
+    pub request_remote_branch: Option<String>,
     entered: Option<f64>,
     action: Action,
     branch: String,
@@ -135,6 +138,8 @@ impl Dialog {
             owner: None,
             destination: clone::Destination::new(target),
             refs: options::Choices::default(),
+            discovery: Default::default(),
+            request_remote_branch: None,
             entered: None,
             action,
             branch: branch.to_owned(),

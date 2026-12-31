@@ -196,7 +196,11 @@ impl Tab {
                                             action_menu(
                                                 ui,
                                                 tree.cmds,
-                                                &[Action::EditRemote, Action::RemoveRemote],
+                                                &[
+                                                    Action::GetBranch,
+                                                    Action::EditRemote,
+                                                    Action::RemoveRemote,
+                                                ],
                                                 remote,
                                             )
                                         });
@@ -332,7 +336,14 @@ impl Tree<'_> {
         let ui = &mut *self.ui;
         let p = self.p;
         let opened = count != 0 && (*expanded || !self.filter.is_empty());
-        let a = box_at(r.left(), r.top() + 1., r.width() - 27., r.height() - 2.);
+        let remote = add == Action::AddRemote && count > 0;
+        let extra = if remote { 26. } else { 0. };
+        let a = box_at(
+            r.left(),
+            r.top() + 1.,
+            r.width() - 27. - extra,
+            r.height() - 2.,
+        );
         if count > 0 {
             if hit(ui, a, ("group", title), p, false).clicked() {
                 *expanded = !*expanded;
@@ -349,12 +360,25 @@ impl Tree<'_> {
         icon(ui, r.left_center() + vec2(26., 0.), glyph, 13., p.muted);
         clipped(
             ui,
-            box_at(r.left() + 41., r.top(), r.width() - 76., r.height()),
+            box_at(r.left() + 41., r.top(), r.width() - 76. - extra, r.height()),
             title,
             ink,
             count != 0,
         );
         let end = box_at(r.right() - 25., r.center().y - 11.5, 23., 23.);
+        if remote
+            && glyph_button(
+                ui,
+                end.translate(vec2(-26., 0.)),
+                "get_remote_branch",
+                "\u{e896}",
+                "Get remote branch…",
+                p,
+            )
+        {
+            self.cmds
+                .push(Cmd::Action(Action::GetBranch, String::new()));
+        }
         if ui.rect_contains_pointer(r) {
             if glyph_button(ui, end, &format!("add_{title}"), "\u{e710}", add.label(), p) {
                 self.cmds.push(Cmd::Action(add, "".into()));
@@ -481,8 +505,14 @@ impl Tree<'_> {
             .on_hover_text(name);
         let mut next = None;
         if !prefix.is_empty() && double_click(&resp, name) {
-            self.cmds
-                .push(Cmd::Action(Action::Checkout, name.to_owned()));
+            self.cmds.push(Cmd::Action(
+                if group == Remotes {
+                    Action::GetBranch
+                } else {
+                    Action::Checkout
+                },
+                name.to_owned(),
+            ));
         } else if resp.clicked() {
             next = Some(if selected {
                 String::new()
@@ -507,6 +537,7 @@ impl Tree<'_> {
                     Action::AddWorktree,
                 ],
                 Remotes => &[
+                    Action::GetBranch,
                     Action::Checkout,
                     Action::Branch,
                     Action::Merge,

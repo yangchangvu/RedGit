@@ -140,6 +140,9 @@ impl App {
             if let Some(path) = dialog.take_existing_repository() {
                 self.cmds.push(Cmd::Path(path));
             }
+            if let Some(target) = dialog.request_remote_branch.take() {
+                self.cmds.push(Cmd::Action(Action::GetBranch, target));
+            }
             if dialog.closed {
                 self.dialog = None;
                 self.dialog_anchor = Rect::NOTHING;

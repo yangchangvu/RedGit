@@ -4,6 +4,12 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Lấy nhánh mới và xem lỗi Git (v0.2.24)
+
+- Bấm biểu tượng tải xuống bên cạnh **Remotes** hoặc mở **Repository → Get remote branch**. Chọn nhánh từ danh sách hoặc gõ tên, giữ tên local mặc định hoặc nhập tên khác, rồi bấm **Fetch & switch**. RedGit tạo nhánh local theo dõi nhánh đã chọn. Nếu nhánh local đã theo dõi đúng nhánh remote, RedGit chuyển sang nhánh đó và giữ nguyên các commit local. Dùng **Pull** để tích hợp thay đổi sau khi chuyển.
+- Khi có thay đổi chưa commit, bạn có thể chọn stash trước khi chuyển nhánh. RedGit chỉ stash sau khi fetch thành công, sau đó áp dụng lại thay đổi và giữ bản dự phòng trong **Stashes**.
+- Lỗi thao tác Git hiện trong hộp thoại của repo với **Copy details** và **OK**. Khi đổi nhánh có thể ghi đè file, bấm **Local Changes** để xem lại.
+
 ## Xem media và ổn định thanh cuộn (v0.2.23)
 
 - Sửa hiện tượng thanh cuộn ngang và dọc nhấp nháy khi đổi từ diff dài sang diff ngắn hoặc dùng màn hình có tỉ lệ hiển thị lẻ.

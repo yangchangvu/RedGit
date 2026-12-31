@@ -9,11 +9,17 @@ use std::{
 };
 
 pub(super) fn git(dir: &Path, env: &[(String, String)]) -> Command {
+    git_command(dir, env, true)
+}
+
+fn git_command(dir: &Path, env: &[(String, String)], literal_paths: bool) -> Command {
     let mut cmd = Command::new(crate::git_exe());
+    if literal_paths {
+        cmd.arg("--literal-pathspecs");
+    }
     cmd.current_dir(dir)
         .args([
             "--no-pager",
-            "--literal-pathspecs",
             "-c",
             "core.editor=true",
             "-c",
@@ -159,7 +165,7 @@ impl Report {
     }
 }
 
-fn stop(child: &mut Child) {
+pub(super) fn stop(child: &mut Child) {
     // Killing the git.exe wrapper alone would leave hooks/transports alive.
     #[cfg(windows)]
     {
@@ -297,27 +303,29 @@ impl Job {
                 progress,
             );
         }
-        let old = if self.restore_stash {
-            stash_id(dir, env)?
-        } else {
-            None
-        };
+        let mut restore: Option<String> = None;
         let mut log = VecDeque::with_capacity(32);
         for step in &self.steps {
-            step.run(dir, env, cancel, &mut progress, &mut log)?;
+            let capture = self.restore_stash && step.whole_tree_stash();
+            let old = if capture { stash_id(dir, env)? } else { None };
+            if let Err(error) = step.run(dir, env, cancel, &mut progress, &mut log) {
+                return Err(if let Some(sha) = restore {
+                    format!(
+                        "Your local changes are saved in Stashes ({}).\n\n{error}",
+                        &sha[..10]
+                    )
+                } else {
+                    error
+                });
+            }
+            if capture {
+                restore = stash_id(dir, env)?.filter(|sha| Some(sha) != old.as_ref());
+            }
         }
-        if self.restore_stash
-            && let Some(sha) = stash_id(dir, env)?
-            && old.as_ref() != Some(&sha)
-        {
-            // Never apply a previous stash if the working tree was already clean.
+        if let Some(sha) = restore {
             Step::cmd(&["stash", "apply", "--index", &sha]).run(
-                dir,
-                env,
-                cancel,
-                &mut progress,
-                &mut log,
-            )?;
+                dir,env,cancel,&mut progress,&mut log,
+            ).map_err(|error|format!("Could not fully restore your changes. The backup is in Stashes ({}).\n\n{error}",&sha[..10]))?;
         }
         if log.is_empty() {
             Ok(format!("{} completed", self.title))
@@ -328,6 +336,10 @@ impl Job {
 }
 
 impl Step {
+    fn whole_tree_stash(&self) -> bool {
+        matches!(self.args.as_slice(),[a,b,..] if a=="stash" && b=="push")
+            && !self.args.iter().any(|arg| arg == "--")
+    }
     pub(super) fn run(
         &self,
         dir: &Path,
@@ -354,7 +366,9 @@ impl Step {
         if let Some(guard) = &self.stash_guard {
             guard.verify(dir, env)?;
         }
-        let mut cmd = git(dir, env);
+        // Whole-tree stash creates its own pathspecs internally. Inheriting
+        // --literal-pathspecs can leave untracked files behind on Windows.
+        let mut cmd = git_command(dir, env, !self.whole_tree_stash());
         if let Some(plan) = &self.plan {
             plan.prepare(dir, env, &mut cmd)?;
         } else if self.args.first().is_some_and(|s| s == "rebase")

@@ -252,6 +252,7 @@ fn dialogs_render_without_running_git() {
         Push,
         Stash,
         Branch,
+        GetBranch,
         Tag,
         Checkout,
         Merge,

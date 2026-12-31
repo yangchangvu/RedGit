@@ -917,7 +917,11 @@ impl App {
                     if ok
                         && matches!(
                             title.as_str(),
-                            "Checkout" | "Match remote" | "Commit" | "Reset branch"
+                            "Checkout"
+                                | "Get remote branch"
+                                | "Match remote"
+                                | "Commit"
+                                | "Reset branch"
                         )
                     {
                         t.go_head = true;
@@ -1213,6 +1217,7 @@ impl App {
                     | "push"
                     | "fetch"
                     | "branch"
+                    | "get-branch"
                     | "checkout"
                     | "merge"
             )
@@ -1227,6 +1232,7 @@ impl App {
                     match mode.as_str() {
                         "pull" | "match" => Action::Pull,
                         "fetch" => Action::Fetch,
+                        "get-branch" => Action::GetBranch,
                         "checkout" => Action::Checkout,
                         "branch" => Action::Branch,
                         "merge" => Action::Merge,

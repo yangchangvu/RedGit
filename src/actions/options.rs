@@ -1,5 +1,5 @@
 //! Branch choices come from the current tab's ref snapshot. Opening a dialog
-//! never contacts a remote, and a newly typed remote branch remains valid.
+//! only queries the server for the explicit Get remote branch action.
 use super::{Action, Dialog, branch_picker::branch_picker};
 use eframe::egui::{self, Color32, RichText, Stroke, Ui, vec2};
 use std::collections::BTreeMap;
@@ -9,11 +9,13 @@ pub(super) struct Choices {
     pub(super) local: Vec<String>,
     by_remote: BTreeMap<String, Vec<String>>,
     revisions: Vec<String>,
-    tracking: BTreeMap<String, String>,
+    pub(super) tracking: BTreeMap<String, String>,
     current: String,
     ahead: usize,
     behind: usize,
     pub(super) handled: bool,
+    saved_heads: std::collections::BTreeSet<String>,
+    new_heads: Vec<String>,
 }
 
 fn split_remote<'a>(remotes: &'a [String], value: &'a str) -> Option<(&'a str, &'a str)> {
@@ -137,10 +139,13 @@ impl Dialog {
         self.refs.current = refs.branch.clone();
         self.refs.ahead = refs.ahead;
         self.refs.behind = refs.behind;
-        if matches!(self.action, Pull | Push | Fetch) {
+        if matches!(self.action, Pull | Push | Fetch | GetBranch) {
             self.refs.local = refs.branches.clone();
             self.refs.tracking = refs.tracking.clone();
             for name in &refs.remote_branches {
+                if self.action == GetBranch {
+                    self.refs.saved_heads.insert(name.to_owned());
+                }
                 if let Some((remote, branch)) = split_remote(&self.remotes, name)
                     && branch != "HEAD"
                 {
@@ -219,6 +224,12 @@ impl Dialog {
     fn remote_changed(&mut self) {
         self.error.clear();
         match self.action {
+            Action::GetBranch => {
+                self.refs.new_heads.clear();
+                self.target.clear();
+                self.name.clear();
+                self.error.clear();
+            }
             Action::Fetch => {
                 self.target.clear();
                 self.flags[2] = false;
@@ -246,7 +257,7 @@ impl Dialog {
         let old = self.target.clone();
         let (label, hint) = match self.action {
             Action::Push => ("Destination branch", "Choose or type a new branch"),
-            Action::Pull => ("Remote branch", "Choose or type a branch"),
+            Action::Pull | Action::GetBranch => ("Remote branch", "Choose or type a branch"),
             _ => ("Remote branch", "All branches"),
         };
         let mut draw = |ui: &mut Ui, selected_remote: &str| {
@@ -309,6 +320,10 @@ impl Dialog {
                 ui,
                 "No remote configured. Add one under Repository → Tools → Add remote.",
             );
+            return;
+        }
+        if self.action == GetBranch {
+            self.remote_branch_form(ui);
             return;
         }
         let fetch = self.action == Fetch;
@@ -554,6 +569,124 @@ fn remote_choice(ui: &mut Ui, remotes: &[String], selected: &mut String) {
                 ui.selectable_value(selected, r.clone(), r);
             }
         });
+}
+
+impl Dialog {
+    pub fn bind_remote_list(&mut self, root: &std::path::Path, env: Vec<(String, String)>) {
+        if self.action != Action::GetBranch {
+            return;
+        }
+        if self.remotes.contains(&self.target) {
+            self.remote = std::mem::take(&mut self.target);
+        } else if let Some((remote, branch)) = split_remote(&self.remotes, &self.target) {
+            self.remote = remote.into();
+            self.target = branch.into();
+        }
+        self.discovery.bind(root, env);
+    }
+
+    fn remote_branch_form(&mut self, ui: &mut Ui) {
+        if let Some(mut names) = self.discovery.poll(&self.remote, ui.ctx()) {
+            let saved = self.refs.by_remote.entry(self.remote.clone()).or_default();
+            let known = |name: &String| {
+                self.refs
+                    .saved_heads
+                    .contains(&format!("{}/{name}", self.remote))
+            };
+            names.sort_by_cached_key(known);
+            let fresh = names.iter().take_while(|name| !known(name)).count();
+            self.refs.new_heads = names.iter().take(fresh.min(3)).cloned().collect();
+            if fresh > 0 {
+                self.discovery.status = format!("{fresh} new · {} on remote", names.len())
+            }
+            *saved = names;
+        }
+        let old = self.target.clone();
+        self.network_fields(ui);
+        if old != self.target {
+            self.name.clear()
+        }
+        ui.horizontal(|ui| {
+            secondary(ui, &self.discovery.status);
+            if ui.link("Refresh").clicked() {
+                self.discovery.refresh();
+                self.refs.handled = true;
+                ui.ctx().request_repaint();
+            }
+        });
+        if self.target.is_empty() && !self.refs.new_heads.is_empty() {
+            for branch in &self.refs.new_heads {
+                let label = egui::RichText::new(branch).color(ui.visuals().hyperlink_color);
+                if ui
+                    .add(egui::Button::new(label).truncate().corner_radius(4))
+                    .on_hover_text(format!("Use {}/{branch}", self.remote))
+                    .clicked()
+                {
+                    self.target = branch.clone();
+                    self.error.clear();
+                    self.name.clear();
+                    self.refs.handled = true;
+                }
+            }
+        }
+        let branch = self
+            .target
+            .trim()
+            .strip_prefix("refs/heads/")
+            .unwrap_or(self.target.trim());
+        ui.label("Local branch");
+        let hint = if branch.is_empty() {
+            "Same as remote branch"
+        } else {
+            branch
+        };
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut self.name)
+                    .desired_width(f32::INFINITY)
+                    .margin(egui::Margin::symmetric(7, 5))
+                    .hint_text(hint),
+            )
+            .changed()
+        {
+            self.error.clear();
+        }
+        let local = if self.name.trim().is_empty() {
+            branch
+        } else {
+            self.name.trim()
+        };
+        let upstream = format!("{}/{branch}", self.remote);
+        if !branch.is_empty() && self.refs.local.iter().any(|b| b == local) {
+            if self.refs.tracking.get(local) == Some(&upstream) {
+                secondary(
+                    ui,
+                    "Switch to the existing local branch. Pull separately to integrate updates.",
+                );
+            } else {
+                warning(
+                    ui,
+                    "This local name is already in use. Choose a different name.",
+                );
+            }
+        } else {
+            secondary(
+                ui,
+                "Fetch this branch, create a tracking branch and switch to it.",
+            );
+        }
+        if self.dirty_changes > 0 {
+            ui.checkbox(
+                &mut self.flags[1],
+                "Stash changes before switching, then restore them",
+            );
+            if self.flags[1] {
+                secondary(ui, "A backup stays in Stashes.")
+            } else {
+                secondary(ui, "Git will stop if switching would overwrite your edits.")
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -71,6 +71,7 @@ fn commands(ready: bool) -> Vec<Command> {
             Push,
             Stash,
             Branch,
+            GetBranch,
             Tag,
             Checkout,
             Rebase,
