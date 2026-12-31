@@ -16,6 +16,22 @@ pub(super) struct TreePick {
     filter: String,
 }
 
+impl TreePick {
+    fn covers(&self, key: &str) -> bool {
+        self.folders.contains(key)
+            || key
+                .match_indices('/')
+                .any(|(i, _)| self.folders.contains(&key[..i]))
+    }
+}
+
+fn selectable_file(c: &Change, staged: bool, filter: &str, hidden: &BTreeSet<String>) -> bool {
+    !c.conflict
+        && (if staged { c.index } else { c.worktree }) != ' '
+        && !hidden.contains(&c.path)
+        && (filter.is_empty() || c.path.to_lowercase().contains(filter))
+}
+
 fn under(path: &str, dir: &str) -> bool {
     path.strip_prefix(dir)
         .is_some_and(|tail| tail.starts_with('/'))
@@ -171,6 +187,115 @@ mod tree_tests {
     }
 
     #[test]
+    fn cleanup_context_menu_uses_entire_selection_and_respects_filters() {
+        let ctx = Context::default();
+        crate::style::fonts(&ctx);
+        crate::style::setup(&ctx, false, false);
+        let pool = Pool::new(ctx.clone());
+        let mut tab = Tab {
+            page: Page::Local,
+            changes_filter: "png".into(),
+            changes: vec![
+                item("data/ui/a.png", '?', ' '),
+                item("data/ui/b.png", '?', ' '),
+                item("data/ui/c.png", 'M', 'M'),
+                item("data/ui/d.png", 'U', ' '),
+                item("data/ui/e.png", 'M', ' '),
+                item("data/ui/skip.txt", '?', ' '),
+                item("outside.png", '?', ' '),
+            ],
+            ..Default::default()
+        };
+        tab.hidden.insert("data/ui/e.png".into());
+        tab.rebuild(true);
+        tab.pick_row(false, 0, Modifiers::NONE);
+        assert!((0..5).all(|i| tab.picked(false, i)));
+        assert!(!tab.picked(false, 5));
+        let selected = tab.cleanup_files(&tab.paths(false, true, None));
+        assert_eq!(selected.tracked, ["data/ui/c.png"]);
+        assert_eq!(selected.untracked, ["data/ui/a.png", "data/ui/b.png"]);
+        let mut cfg = Config::default();
+        let mut cmds = Vec::new();
+        let mut draw = |events| {
+            ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(box_at(0., 0., 720., 500.)),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        tab.file_list(
+                            ui,
+                            box_at(0., 0., 300., 300.),
+                            false,
+                            &mut cfg,
+                            Palette::new(false),
+                            &pool,
+                            &mut cmds,
+                        )
+                    });
+                },
+            )
+        };
+        draw(vec![]);
+        let mut press = |pos, button| {
+            draw(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                draw(vec![Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+            draw(vec![])
+        };
+        let menu = press(pos2(80., 87.), PointerButton::Secondary);
+        let target = menu
+            .shapes
+            .iter()
+            .find_map(|s| {
+                if let Shape::Text(t) = &s.shape
+                    && t.galley.text() == "Discard & delete (3)…"
+                {
+                    Some(t.pos + t.galley.size() / 2.)
+                } else {
+                    None
+                }
+            })
+            .expect("right-clicking a selected file must offer a group action");
+        press(target, PointerButton::Primary);
+        assert!(
+            matches!(cmds.as_slice(),[Cmd::Cleanup(files)] if files.tracked==selected.tracked && files.untracked==selected.untracked)
+        );
+    }
+
+    #[test]
+    fn cleanup_with_collapsed_folders_and_ctrl_deselect() {
+        let mut tab = Tab {
+            changes: vec![
+                item("a/one", '?', ' '),
+                item("b/two", 'M', ' '),
+                item("c/three", '?', ' '),
+                item("d/four", '?', ' '),
+            ],
+            ..Default::default()
+        };
+        for name in ["a", "b", "c"] {
+            tab.collapsed.insert(name.into());
+        }
+        tab.rebuild(true);
+        tab.pick_row(false, 0, Modifiers::NONE);
+        tab.pick_row(false, 2, Modifiers::SHIFT);
+        let files = tab.cleanup_files(&tab.paths(false, true, None));
+        assert_eq!(files.tracked, ["b/two"]);
+        assert_eq!(files.untracked, ["a/one", "c/three"]);
+        tab.pick_row(false, 1, Modifiers::COMMAND);
+        assert_eq!(tab.paths(false, true, None), ["a/one", "c/three"]);
+    }
+
+    #[test]
     fn local_folder_click_does_not_toggle_or_stage() {
         let ctx = Context::default();
         crate::style::fonts(&ctx);
@@ -286,7 +411,38 @@ impl Tab {
             self.tree_pick.folders.clear();
         }
         if let Some(a) = anchor {
-            for row in &self.flat[side][a.min(idx)..=a.max(idx)] {
+            let range = &self.flat[side][a.min(idx)..=a.max(idx)];
+            if file.is_none() && matches!(self.flat[side][a], Row::Folder(..)) {
+                // Shift between folders also includes collapsed rows. Resolve
+                // all their current files in one pass, not once per folder.
+                let mut dirs = BTreeSet::new();
+                for item in range {
+                    match item {
+                        Row::Folder(dir, ..) => {
+                            dirs.insert(dir.as_str());
+                        }
+                        Row::File(i, _) if !self.changes[*i].conflict => {
+                            self.selected.insert(self.changes[*i].path.clone());
+                        }
+                        _ => {}
+                    }
+                }
+                self.tree_pick
+                    .folders
+                    .extend(dirs.iter().map(|s| s.to_string()));
+                let filter = &self.tree_pick.filter;
+                for c in &self.changes {
+                    if selectable_file(c, staged, filter, &self.hidden)
+                        && c.path
+                            .match_indices('/')
+                            .any(|(i, _)| dirs.contains(&c.path[..i]))
+                    {
+                        self.selected.insert(c.path.clone());
+                    }
+                }
+                return None;
+            }
+            for row in range {
                 if let Row::File(i, _) = row
                     && !self.changes[*i].conflict
                 {
@@ -304,7 +460,7 @@ impl Tab {
             self.selected.insert(path);
             return Some(i);
         }
-        if m.command && !m.shift && self.tree_pick.folders.contains(&path) {
+        if m.command && !m.shift && self.tree_pick.covers(&path) {
             self.tree_pick
                 .folders
                 .retain(|dir| dir != &path && !under(dir, &path) && !under(&path, dir));
@@ -314,12 +470,7 @@ impl Tab {
         self.tree_pick.folders.insert(path.clone());
         let filter = &self.tree_pick.filter;
         for c in &self.changes {
-            if !c.conflict
-                && (if staged { c.index } else { c.worktree }) != ' '
-                && under(&c.path, &path)
-                && !self.hidden.contains(&c.path)
-                && (filter.is_empty() || c.path.to_lowercase().contains(filter))
-            {
+            if under(&c.path, &path) && selectable_file(c, staged, filter, &self.hidden) {
                 self.selected.insert(c.path.clone());
             }
         }
@@ -429,6 +580,109 @@ impl Tab {
         }
         paths.into_iter().collect()
     }
+
+    fn picked(&self, staged: bool, idx: usize) -> bool {
+        if self.staged != staged {
+            return false;
+        }
+        match self.flat[staged as usize].get(idx) {
+            Some(Row::File(i, _)) => self.selected.contains(&self.changes[*i].path),
+            Some(Row::Folder(key, ..)) => self.tree_pick.covers(key),
+            None => false,
+        }
+    }
+
+    // Adjacent selected rows share an edge, including the intervening
+    // levels of a selected folder. Never infer actionable files from paint.
+    fn row_hit(&self, ui: &mut Ui, r: Rect, idx: usize, staged: bool, p: Palette) -> Response {
+        let id = match &self.flat[staged as usize][idx] {
+            Row::Folder(key, ..) => ("dir", key),
+            Row::File(i, _) => ("path", &self.changes[*i].path),
+        };
+        let active = self.picked(staged, idx);
+        if !active {
+            return hit(ui, r, id, p, false);
+        }
+        let above = idx > 0 && self.picked(staged, idx - 1);
+        let below = self.picked(staged, idx + 1);
+        let top = if above { 0 } else { 4 };
+        let bottom = if below { 0 } else { 4 };
+        let mut band = r.shrink2(vec2(3., 0.));
+        if !above {
+            band.min.y += 1.
+        }
+        if !below {
+            band.max.y -= 1.
+        }
+        ui.painter().rect_filled(
+            band,
+            CornerRadius {
+                nw: top,
+                ne: top,
+                sw: bottom,
+                se: bottom,
+            },
+            p.select,
+        );
+        ui.interact(r, ui.make_persistent_id(id), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+    }
+
+    pub(super) fn cleanup_files(&self, paths: &[String]) -> Cleanup {
+        let mut files = Cleanup::default();
+        let wanted: std::collections::HashSet<_> = paths.iter().map(String::as_str).collect();
+        for c in &self.changes {
+            if c.worktree == ' '
+                || c.conflict
+                || !wanted.contains(c.path.as_str())
+                || self.hidden.contains(&c.path)
+                || self.refs.submodules.contains(&c.path)
+                || c.path.ends_with('/')
+            {
+                continue;
+            }
+            if c.worktree == '?' {
+                files.untracked.push(c.path.clone())
+            } else {
+                files.tracked.push(c.path.clone())
+            }
+        }
+        files
+    }
+
+    fn cleanup_menu(&self, ui: &mut Ui, cmds: &mut Vec<Cmd>, paths: &[String]) {
+        let files = self.cleanup_files(paths);
+        if files.is_empty() {
+            return;
+        }
+        ui.separator();
+        let mut option = |verb: &str, count: usize| {
+            let label = format!("{verb} ({count})…");
+            let clicked = ui.add_enabled(!self.busy(), Button::new(label)).clicked();
+            if clicked {
+                ui.close();
+            }
+            clicked
+        };
+        if files.tracked.is_empty() || files.untracked.is_empty() {
+            if option(files.verb(), files.len()) {
+                cmds.push(Cmd::Cleanup(files));
+            }
+        } else if option("Discard changes", files.tracked.len()) {
+            cmds.push(Cmd::Cleanup(Cleanup {
+                tracked: files.tracked,
+                ..Default::default()
+            }));
+        } else if option("Delete untracked", files.untracked.len()) {
+            cmds.push(Cmd::Cleanup(Cleanup {
+                untracked: files.untracked,
+                ..Default::default()
+            }));
+        } else if option("Discard & delete", files.len()) {
+            cmds.push(Cmd::Cleanup(files));
+        }
+    }
+
     pub(super) fn stage(
         &self,
         staged: bool,
@@ -487,6 +741,18 @@ impl Tab {
                 self.stage(staged, false, None, cmds)
             }
             let enabled = self.staged == staged && !self.selected.is_empty();
+            if enabled && (self.selected.len() > 1 || !self.tree_pick.folders.is_empty()) {
+                let label = format!("{} selected", self.selected.len());
+                let short = self.selected.len().to_string();
+                text(
+                    ui,
+                    pos2(x + if staged { 82. } else { 101. }, y + 13.),
+                    Align2::LEFT_CENTER,
+                    if rect.width() >= 280. { &label } else { &short },
+                    11.5,
+                    p.muted,
+                );
+            }
             let button = box_at(rect.right() - 96., y + 2., 65., 22.);
             let resp = hit(ui, button, "single", p, false);
             text(
@@ -519,11 +785,10 @@ impl Tab {
                                 Sense::hover(),
                             );
                             let item = &self.flat[side][idx];
+                            let active = self.picked(staged, idx);
+                            let resp = self.row_hit(ui, r, idx, staged, p);
                             match item {
                                 Row::Folder(key, level, open) => {
-                                    let active = staged == self.staged
-                                        && self.tree_pick.folders.contains(key);
-                                    let resp = hit(ui, r, ("dir", key), p, active);
                                     let origin = files::tree_origin(r, *level);
                                     let y = r.center().y;
                                     icon(
@@ -583,8 +848,11 @@ impl Tab {
                                             )
                                             .clicked()
                                         {
-                                            hide = paths;
+                                            hide = paths.clone();
                                             ui.close()
+                                        }
+                                        if !staged {
+                                            self.cleanup_menu(ui, cmds, &paths);
                                         }
                                         if ui.button("Copy relative path").clicked() {
                                             ui.ctx().copy_text(key.clone());
@@ -596,10 +864,7 @@ impl Tab {
                                 Row::File(i, level) => {
                                     let c = &self.changes[*i];
                                     let origin = files::tree_origin(r, *level);
-                                    let active =
-                                        staged == self.staged && self.selected.contains(&c.path);
-                                    let resp = hit(ui, r, ("path", &c.path), p, active)
-                                        .on_hover_text(&c.path);
+                                    let resp = resp.on_hover_text(&c.path);
                                     let code = if staged { c.index } else { c.worktree };
                                     let color = match code {
                                         'A' | '?' => p.green,
@@ -658,16 +923,7 @@ impl Tab {
                                                 &c.path,
                                             )
                                         } else if !staged {
-                                            history::action_menu(
-                                                ui,
-                                                cmds,
-                                                if code == '?' {
-                                                    &[Action::DeleteFile]
-                                                } else {
-                                                    &[Action::Discard]
-                                                },
-                                                &c.path,
-                                            )
+                                            self.cleanup_menu(ui, cmds, &paths);
                                         }
                                         if !c.conflict
                                             && ui.button("Hide from Local Changes").clicked()

@@ -137,6 +137,16 @@ impl App {
             } else if t.page == Page::Local && !t.busy() {
                 if ctrl && key(Key::Enter) {
                     self.cmds.push(Cmd::Commit(m.shift));
+                } else if m.is_none()
+                    && !t.staged
+                    && !ctx.wants_keyboard_input()
+                    && !t.selected.is_empty()
+                    && key(Key::Delete)
+                {
+                    let files = t.cleanup_files(&t.paths(false, true, None));
+                    if !files.is_empty() {
+                        self.cmds.push(Cmd::Cleanup(files));
+                    }
                 } else if ctrl && m.shift && key(Key::S) {
                     if m.alt {
                         t.stage(false, false, None, &mut self.cmds);
@@ -370,6 +380,14 @@ impl App {
                 Cmd::Run(job) => {
                     if t.ready || job.open.is_some() {
                         t.run(&self.pool, job);
+                    }
+                }
+                Cmd::Cleanup(files) => {
+                    if t.ready && !t.busy() && !files.is_empty() {
+                        let mut dialog = Dialog::cleanup(files);
+                        dialog.bind_owner(owner);
+                        self.dialog_anchor = Rect::NOTHING;
+                        self.dialog = Some(dialog);
                     }
                 }
                 Cmd::Confirm(msg, job) => {

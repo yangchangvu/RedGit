@@ -5,7 +5,7 @@ use crate::{
 };
 use eframe::egui::{self, *};
 use redgit::{
-    actions::{Action, Dialog, Job},
+    actions::{Action, Cleanup, Dialog, Job},
     engine::{Change, Commit, Detail, Refs},
 };
 use std::{
@@ -577,6 +577,7 @@ enum Cmd {
     Action(Action, String),
     Run(Job),
     Confirm(String, Job),
+    Cleanup(Cleanup),
     Preferences,
     Accounts,
     Quick,
@@ -979,6 +980,8 @@ impl App {
                             | "Discard hunk"
                             | "Discard changes"
                             | "Delete untracked file"
+                            | "Delete untracked files"
+                            | "Discard changes and delete files"
                             | "Use ours"
                             | "Use theirs"
                     ) {

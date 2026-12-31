@@ -152,7 +152,13 @@ impl App {
         }
         if let Some((question, job)) = &self.confirm {
             let mut run = false;
-            let close = overlay(ctx, "Confirm Git operation", 404., |ui| {
+            let hunk = job.title == "Discard hunk";
+            let title = if hunk {
+                "Discard hunk"
+            } else {
+                "Confirm Git operation"
+            };
+            let close = overlay(ctx, title, 450., |ui| {
                 ScrollArea::vertical()
                     .max_height(available(ui))
                     .show(ui, |ui| {
@@ -165,8 +171,15 @@ impl App {
                     } else {
                         rgb(0xb93036)
                     };
-                    run = primary(ui, &job.title, color);
-                    ui.button("Cancel").clicked() || run
+                    run = primary(ui, if hunk {"Discard"}else{&job.title}, color);
+                    let cancel=ui.button("Cancel").clicked();
+                    if hunk && !cancel {
+                        ui.with_layout(Layout::left_to_right(Align::Center),|ui| {
+                            ui.label(RichText::new("Enter to confirm  ·  Esc to cancel").size(11.).weak());
+                        });
+                        run |= ui.input(|i|i.events.iter().any(|e|matches!(e, Event::Key {key:Key::Enter,pressed:true,repeat:false,modifiers,..} if modifiers.is_none())));
+                    }
+                    cancel || run
                 })
                 .inner
             });

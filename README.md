@@ -4,6 +4,12 @@
 
 Ứng dụng Git desktop gọn nhẹ cho Windows x64, viết hoàn toàn bằng **Rust** (`egui` / `eframe` với **DirectX 12 `wgpu`** và `Git for Windows`). Chạy trực tiếp một tệp thực thi duy nhất, không cần cài thêm .NET, Rust hay WebView.
 
+## Chọn thư mục và xử lý nhiều file (v0.2.25)
+
+- Trong **Unstaged**, chọn thư mục hoặc dùng Ctrl và Shift để chọn nhiều file. Nhấp chuột phải hoặc bấm **Delete** để xem danh sách trước khi xác nhận. Các thư mục con và file được chọn có nền liền nhau.
+- **Discard** hoàn tác phần chưa stage và giữ nguyên index. **Delete** xóa vĩnh viễn file chưa được Git theo dõi. Với vùng chọn hỗn hợp, menu cho phép xử lý riêng từng nhóm hoặc dùng **Discard & delete**.
+- **Enter** xác nhận, **Esc** hủy. RedGit chỉ xử lý danh sách file trong hộp thoại, bỏ qua file ẩn, file ngoài bộ lọc, submodule và file xung đột.
+
 ## Lấy nhánh mới và xem lỗi Git (v0.2.24)
 
 - Bấm biểu tượng tải xuống bên cạnh **Remotes** hoặc mở **Repository → Get remote branch**. Chọn nhánh từ danh sách hoặc gõ tên, giữ tên local mặc định hoặc nhập tên khác, rồi bấm **Fetch & switch**. RedGit tạo nhánh local theo dõi nhánh đã chọn. Nếu nhánh local đã theo dõi đúng nhánh remote, RedGit chuyển sang nhánh đó và giữ nguyên các commit local. Dùng **Pull** để tích hợp thay đổi sau khi chuyển.

@@ -1191,3 +1191,39 @@ fn git_error_stays_with_its_tab_and_requires_acknowledgement() {
     draw(&mut app, vec![enter()]);
     assert!(app.tabs[0].errors.is_empty());
 }
+
+#[test]
+fn delete_on_unstaged_selection_opens_review_and_escape_keeps_files() {
+    let ctx = Context::default();
+    crate::style::fonts(&ctx);
+    let mut app = App::start(&ctx, vec![], None);
+    crate::style::setup(&ctx, false, false);
+    app.cfg.motion = false;
+    let tab = &mut app.tabs[0];
+    tab.page = Page::Local;
+    tab.ready = true;
+    for name in ["art/a.png", "art/b.png"] {
+        tab.changes.push(Change {
+            path: name.into(),
+            worktree: '?',
+            index: ' ',
+            ..Default::default()
+        });
+        tab.selected.insert(name.into());
+    }
+    tab.rebuild(true);
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    frame(&mut app, &ctx, vec![key(Key::Delete)]);
+    assert!(app.dialog.is_some());
+    frame(&mut app, &ctx, vec![]);
+    frame(&mut app, &ctx, vec![key(Key::Escape)]);
+    assert!(app.dialog.is_none());
+    assert!(!app.tabs[0].busy());
+    assert_eq!(app.tabs[0].selected.len(), 2);
+}
