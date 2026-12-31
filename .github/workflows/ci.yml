@@ -78,7 +78,17 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           printf '%s\n\n' "$intro" > "$notes"
-          if [[ "$GITHUB_REF_NAME" == v0.2.25 ]]; then
+          if [[ "$GITHUB_REF_NAME" == v0.2.26 ]]; then
+            cat >> "$notes" <<'CHANGES'
+          ### Thay đổi từ v0.2.25
+
+          - Khi còn file xung đột, **Pull** mở trình xử lý để bạn xem lại. Nếu file đã hết dấu xung đột nhưng Git vẫn báo chưa giải quyết, so sánh bản đang lưu với **Ours** và **Theirs**, rồi chọn **Mark resolved** để stage file mà vẫn giữ nguyên nội dung trên đĩa. Bấm **Pull** lại khi sẵn sàng.
+          - **Combine edits** đề xuất ghép các dòng được sửa riêng biệt khi đối chiếu được với bản gốc. Bạn có thể kiểm tra kết quả trước khi lưu và stage.
+          - RedGit kiểm tra lại trạng thái Git sau Pull và cảnh báo nếu việc khôi phục thay đổi từ stash gây xung đột.
+          - Trên Windows, **Console** mở cửa sổ lệnh riêng tại thư mục repo và giữ cửa sổ mở, kể cả khi đường dẫn có dấu cách hoặc ký tự đặc biệt.
+
+          CHANGES
+          elif [[ "$GITHUB_REF_NAME" == v0.2.25 ]]; then
             cat >> "$notes" <<'CHANGES'
           ### Thay đổi từ v0.2.24
 
